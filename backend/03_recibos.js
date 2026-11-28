@@ -225,11 +225,12 @@ function verAliasTV(){
  * Otros v7:
  *   puedeVerHistorial      : ver el historial de ventas (getVentas)
  *   puedeModificarInventario: ajuste de inventario por conteo físico
+ *   puedeRegalar           : registrar regalos (cortesías): Owner y Admin_Ventas
  */
 function getPermisos(rol) {
 switch(rol) {
 case "Owner":
-return { esAdmin:true, puedeVender:true, puedeProducir:true, puedeTransferir:true, puedeVerAmbas:true, puedeAnular:true, puedeVerHistorial:true, puedeModificarInventario:true, cajaOperar:true, cajaRetiroDirecto:true, cajaSolicitarRetiro:false, cajaAutorizar:true, cajaConciliar:true, cajaFijarSaldo:true };
+return { esAdmin:true, puedeVender:true, puedeRegalar:true, puedeProducir:true, puedeTransferir:true, puedeVerAmbas:true, puedeAnular:true, puedeVerHistorial:true, puedeModificarInventario:true, cajaOperar:true, cajaRetiroDirecto:true, cajaSolicitarRetiro:false, cajaAutorizar:true, cajaConciliar:true, cajaFijarSaldo:true };
 case "Vendedor":
 return { esAdmin:false, puedeVender:true, puedeProducir:false, puedeTransferir:false, puedeVerAmbas:false, puedeAnular:false, puedeVerHistorial:false, puedeModificarInventario:false, cajaOperar:true, cajaRetiroDirecto:false, cajaSolicitarRetiro:true, cajaAutorizar:false, cajaConciliar:false, cajaFijarSaldo:false };
 case "Cocinero":
@@ -239,7 +240,7 @@ return { esAdmin:false, puedeVender:true, puedeProducir:true, puedeTransferir:tr
 case "Admin_Ventas":
 // v7: la Administradora (Yessenia) — ahora también produce, ve historial, modifica
 // inventario y cancela operaciones, y tiene mando de caja (autorizar/conciliar retiros).
-return { esAdmin:false, puedeVender:true, puedeProducir:true, puedeTransferir:true, puedeVerAmbas:true, puedeAnular:true, puedeVerHistorial:true, puedeModificarInventario:true, cajaOperar:true, cajaRetiroDirecto:true, cajaSolicitarRetiro:false, cajaAutorizar:true, cajaConciliar:true, cajaFijarSaldo:false };
+return { esAdmin:false, puedeVender:true, puedeRegalar:true, puedeProducir:true, puedeTransferir:true, puedeVerAmbas:true, puedeAnular:true, puedeVerHistorial:true, puedeModificarInventario:true, cajaOperar:true, cajaRetiroDirecto:true, cajaSolicitarRetiro:false, cajaAutorizar:true, cajaConciliar:true, cajaFijarSaldo:false };
 case "Chofer":
 return { esAdmin:false, puedeVender:false, puedeProducir:false, puedeTransferir:false, puedeVerAmbas:false, puedeAnular:false, esChofer:true, puedeVerHistorial:false, puedeModificarInventario:false, cajaOperar:false, cajaRetiroDirecto:false, cajaSolicitarRetiro:false, cajaAutorizar:false, cajaConciliar:false, cajaFijarSaldo:false };
 default:
