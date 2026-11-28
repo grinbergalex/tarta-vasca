@@ -225,7 +225,8 @@ function verAliasTV(){
  * Otros v7:
  *   puedeVerHistorial      : ver el historial de ventas (getVentas)
  *   puedeModificarInventario: ajuste de inventario por conteo físico
- *   puedeRegalar           : registrar regalos (cortesías): Owner y Admin_Ventas
+ *   puedeRegalar           : registrar regalos (cortesías): Owner por rol; a nadie más por rol,
+ *                            solo por usuario en PermisosExtra (hoy solo yessenia; Alex 28-nov-2026)
  */
 function getPermisos(rol) {
 switch(rol) {
@@ -240,7 +241,7 @@ return { esAdmin:false, puedeVender:true, puedeProducir:true, puedeTransferir:tr
 case "Admin_Ventas":
 // v7: la Administradora (Yessenia) — ahora también produce, ve historial, modifica
 // inventario y cancela operaciones, y tiene mando de caja (autorizar/conciliar retiros).
-return { esAdmin:false, puedeVender:true, puedeRegalar:true, puedeProducir:true, puedeTransferir:true, puedeVerAmbas:true, puedeAnular:true, puedeVerHistorial:true, puedeModificarInventario:true, cajaOperar:true, cajaRetiroDirecto:true, cajaSolicitarRetiro:false, cajaAutorizar:true, cajaConciliar:true, cajaFijarSaldo:false };
+return { esAdmin:false, puedeVender:true, puedeProducir:true, puedeTransferir:true, puedeVerAmbas:true, puedeAnular:true, puedeVerHistorial:true, puedeModificarInventario:true, cajaOperar:true, cajaRetiroDirecto:true, cajaSolicitarRetiro:false, cajaAutorizar:true, cajaConciliar:true, cajaFijarSaldo:false };
 case "Chofer":
 return { esAdmin:false, puedeVender:false, puedeProducir:false, puedeTransferir:false, puedeVerAmbas:false, puedeAnular:false, esChofer:true, puedeVerHistorial:false, puedeModificarInventario:false, cajaOperar:false, cajaRetiroDirecto:false, cajaSolicitarRetiro:false, cajaAutorizar:false, cajaConciliar:false, cajaFijarSaldo:false };
 default:
@@ -266,6 +267,12 @@ if (getPermisos(sesion.rol).puedeAnular) return;  // v7: roles con puedeAnular (
 const extra = leerPermisosExtraUsuario(sesion.usuario);
 if (extra && extra.puedeAnular) return;
 throw new Error("Tu rol no permite anular movimientos. Pídeselo al Owner.");
+}
+// Regalos: Owner por rol; cualquier otro usuario solo con PermisosExtra.puedeRegalar.
+function puedeRegistrarRegalo(sesion) {
+if (getPermisos(sesion.rol).puedeRegalar) return true;
+const extra = leerPermisosExtraUsuario(sesion.usuario);
+return !!(extra && extra.puedeRegalar);
 }
 // v7 — helpers de permiso reutilizables por el módulo de caja y los fixes de Admin_Ventas
 function requierePermiso(sesion, flag, mensaje) {
