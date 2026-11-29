@@ -196,8 +196,8 @@ if (pagosNorm.length === 1) { metodoBase = pagosNorm[0].metodo; pagosNorm = []; 
 const metodoReal = esRegalo ? "Regalo" : (esReserva ? (metodoBase || "Pendiente") : (pagosNorm.length ? METODO_MIXTO : metodoBase));
 const canalRequiereCliente = !esRegalo && canalReal !== "Rappi" && canalReal !== "Uber Eats";
 if (canalRequiereCliente && !esReserva && (!cliente || !cliente.nombre || cliente.nombre.trim() === "")) return { ok: false, error: "El nombre del cliente es obligatorio para este canal." };
-// VALIDACIÓN B3 v2 — Solo Owner puede aplicar descuentos
-if (sesion.rol !== "Owner") {
+// VALIDACIÓN B3 v3 — descuentos: Owner y, por usuario, solo yessenia (PermisosExtra.puedeDescontar; Alex 29-nov-2026)
+if (!puedeAplicarDescuento(sesion)) {
 for (const item of itemsNorm) {
 if (item.descuento > 0 && !item.esPaquete) {
 return { ok: false, error: "Tu rol no permite aplicar descuentos. Pídeselo al Owner." };

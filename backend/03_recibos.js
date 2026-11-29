@@ -274,6 +274,12 @@ if (getPermisos(sesion.rol).puedeRegalar) return true;
 const extra = leerPermisosExtraUsuario(sesion.usuario);
 return !!(extra && extra.puedeRegalar);
 }
+// Descuentos: Owner por rol; cualquier otro usuario solo con PermisosExtra.puedeDescontar (hoy solo yessenia; Alex 29-nov-2026).
+function puedeAplicarDescuento(sesion) {
+if (sesion.rol === "Owner") return true;
+const extra = leerPermisosExtraUsuario(sesion.usuario);
+return !!(extra && extra.puedeDescontar);
+}
 // v7 — helpers de permiso reutilizables por el módulo de caja y los fixes de Admin_Ventas
 function requierePermiso(sesion, flag, mensaje) {
 if (!getPermisos(sesion.rol)[flag]) throw new Error(mensaje || "Tu rol no permite esta acción.");
