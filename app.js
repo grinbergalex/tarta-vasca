@@ -358,9 +358,12 @@ async function arrancarDatos(){
   cargarCanalPreciosAlInicio();
   cargarRecetasAlInicio();
 }
+function puedeDescontarUI() { const p = getPermisos(); return !!(p.esAdmin || p.puedeDescontar); }
 function aplicarPermisosUI() {
   const p = getPermisos();
   document.querySelectorAll(".owner-only").forEach(el => { el.style.display = p.esAdmin ? "" : "none"; });
+  const dRow = L("descuento-row");   // descuentos: Owner o usuario con PermisosExtra.puedeDescontar (29-nov-2026)
+  if (dRow) dRow.style.display = puedeDescontarUI() ? "flex" : "none";
   document.querySelectorAll(".perm-vender").forEach(el => { el.style.display = p.puedeVender ? "" : "none"; });
   document.querySelectorAll(".perm-producir").forEach(el => { el.style.display = p.puedeProducir ? "" : "none"; });
   document.querySelectorAll(".perm-transferir").forEach(el => { el.style.display = p.puedeTransferir ? "" : "none"; });
@@ -911,7 +914,7 @@ function setTipoOp(tipo, btn){
   if(tipo === "venta"){
     aviso.style.display = "none";
     ventaFields.style.display = "block";
-    descRow.style.display = "flex";
+    descRow.style.display = puedeDescontarUI() ? "flex" : "none";
     motivoRow.style.display = "none";
     clienteSection.style.display = "block";
     btnConfirmar.textContent = "Confirmar venta ✓";
