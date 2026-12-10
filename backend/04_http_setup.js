@@ -93,6 +93,9 @@ if (accion === "tiendaDisponibilidad") return tiendaDisponibilidad();  // v7.6 �
 if (accion === "botConversar") return botConversar(body);              // v9 — pública pero protegida con BOT_TOKEN (ManyChat y chat de pruebas)
 if (accion === "botRespuesta") return botRespuesta(body);              // v9 — ManyChat recoge la respuesta si la primera llamada se rindió
 if (accion === "botAtendida") return botAtendida(body);                  // v9 — botón ATENDIDA del WhatsApp de alerta (protegida con BOT_TOKEN)
+if (accion === "facturaConsultar") return facturaConsultar(body);        // v8.2 — página de autofactura (pública, la protege la clave del ticket)
+if (accion === "facturaEmitir") return facturaEmitir(body);
+if (accion === "facturaDescargar") return facturaDescargar(body);
 const sesion = validarToken(body.token);
 if (!sesion.ok) return { ok: false, error: "Sesión inválida o expirada. Vuelve a iniciar sesión." };
 if (debeCambiarPassword(sesion.usuario) && !(accion === "cambiarPassword" && body.usuario === sesion.usuario)) { return { ok: false, debeCambiarPassword: true, error: "Antes de continuar crea tu contraseña nueva." }; } switch (accion) {
@@ -219,6 +222,10 @@ case "repartoCerrarRuta":    return repartoCerrarRuta(body, sesion);
 case "repartoReprogramar":   return repartoReprogramar(body, sesion);
 case "repartoDelRuta":       return repartoDelRuta(body, sesion);
 case "repartoLiberar":       return repartoLiberar(body, sesion);                  // Liberar tarta apartada (ruta)
+case "facturaListar":         return facturaListar(body, sesion);                   // v8.2 — página facturas.html (permiso de anular)
+case "facturaCancelar":       return facturaCancelar(body, sesion);
+case "facturaDescargarAdmin": return facturaDescargarAdmin(body, sesion);
+case "facturaGlobal":        return facturaGlobalAccion(body, sesion);             // v8.2 — vista previa / emisión de la global (solo Owner)
 default: return { ok: false, error: "Acción desconocida: " + accion };
 }
 }

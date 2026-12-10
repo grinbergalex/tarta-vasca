@@ -103,6 +103,10 @@ const TZ_MX = "America/Mexico_City";
 const METODOS_PAGO = ["Efectivo", "Tarjeta", "Transferencia"];
 const METODO_MIXTO = "Mixto";
 const PAGO_TOLERANCIA = 0.5;   // pesos: margen de redondeo al cuadrar el desglose
+// v8.1 — Tipo de tarjeta (Alex 9-dic-2026, para facturar): el SAT pide forma de pago 04
+// (crédito) o 28 (débito). El método sigue siendo "Tarjeta" en todo el sistema (caja,
+// comisiones, conciliación); el tipo vive aparte en la columna "tipo_tarjeta" de Ventas.
+const TIPOS_TARJETA = ["Crédito", "Débito"];
 // v8 — Cocina Bosques. UNICA fuente de verdad de las sucursales.
 // Bosques es la cocina: ahi se produce, de ahi salen las transferencias y las rutas
 // de reparto, y tambien vende. Cuajimalpa y Polanco son solo punto de venta: reciben

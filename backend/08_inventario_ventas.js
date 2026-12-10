@@ -194,6 +194,15 @@ if (canalReal === "Rappi" || canalReal === "Uber Eats") return { ok: false, erro
 let metodoBase = metodoPago;
 if (pagosNorm.length === 1) { metodoBase = pagosNorm[0].metodo; pagosNorm = []; }  // un solo método no es pago dividido
 const metodoReal = esRegalo ? "Regalo" : (esReserva ? (metodoBase || "Pendiente") : (pagosNorm.length ? METODO_MIXTO : metodoBase));
+// v8.1 — Tipo de tarjeta (crédito/débito) para la forma de pago de la factura.
+// Si el ticket no usa tarjeta se ignora. Si la usa y no viene (pantalla vieja en
+// caché), la venta NO se rechaza: queda vacío y se reporta como crédito (04).
+const usaTarjeta = !esRegalo && (metodoReal === "Tarjeta" || pagosNorm.some(p => p.metodo === "Tarjeta"));
+let tipoTarjetaReal = "";
+if (usaTarjeta && body.tipoTarjeta) {
+  tipoTarjetaReal = String(body.tipoTarjeta).trim();
+  if (TIPOS_TARJETA.indexOf(tipoTarjetaReal) === -1) return { ok: false, error: "Tipo de tarjeta no válido: " + tipoTarjetaReal + "." };
+}
 const canalRequiereCliente = !esRegalo && canalReal !== "Rappi" && canalReal !== "Uber Eats";
 if (canalRequiereCliente && !esReserva && (!cliente || !cliente.nombre || cliente.nombre.trim() === "")) return { ok: false, error: "El nombre del cliente es obligatorio para este canal." };
 // VALIDACIÓN B3 v3 — descuentos: Owner y, por usuario, solo yessenia (PermisosExtra.puedeDescontar; Alex 29-nov-2026)
@@ -288,6 +297,12 @@ if (!hojaInv) throw new Error("No existe la hoja Inventario.");
         idxPagos = hojaVentas.getRange(1, 1, 1, hojaVentas.getLastColumn()).getValues()[0].indexOf("pagos");
       }
     }
+    // v8.1 — la columna tipo_tarjeta se crea sola en la primera venta con tipo.
+    let idxTipoTarj = headersV.indexOf("tipo_tarjeta");
+    if (tipoTarjetaReal && idxTipoTarj === -1) {
+      _ensureColVentas(ss, "tipo_tarjeta");
+      idxTipoTarj = hojaVentas.getRange(1, 1, 1, hojaVentas.getLastColumn()).getValues()[0].indexOf("tipo_tarjeta");
+    }
 
     // PASO 1 — descontar TODO el stock primero (con re-lectura fresh por item).
     // Si algo falla, rollback inmediato. Las reservas NO descuentan stock.
@@ -316,6 +331,7 @@ if (!hojaInv) throw new Error("No existe la hoja Inventario.");
       if (esReserva && idxAnticipo !== -1 && Number(anticipo) > 0) hojaVentas.getRange(nuevaFila, idxAnticipo + 1).setValue(Number(anticipo));
       if (idxFechaEnt !== -1 && fechaEntrega) hojaVentas.getRange(nuevaFila, idxFechaEnt + 1).setValue(String(fechaEntrega).substring(0,10));
       if (idx === 0 && idxEnvio !== -1 && Number(envio) > 0) hojaVentas.getRange(nuevaFila, idxEnvio + 1).setValue(Number(envio));
+      if (tipoTarjetaReal && idxTipoTarj !== -1) hojaVentas.getRange(nuevaFila, idxTipoTarj + 1).setValue(tipoTarjetaReal);   // v8.1 — en todas las filas del ticket
       // v7.2 — el desglose del pago dividido va solo en la primera fila del ticket.
       if (idx === 0 && pagosNorm.length && idxPagos !== -1) {
         hojaVentas.getRange(nuevaFila, idxPagos + 1).setValue(JSON.stringify({ total: totalProductos, envio: Number(envio) || 0, pagos: pagosNorm }));
@@ -350,7 +366,7 @@ if (!hojaInv) throw new Error("No existe la hoja Inventario.");
     try { _generarAlertasMensajes(ss, sesion); } catch(e) {}
     let msgRes = esReserva ? `📌 Reserva registrada` : (esRegalo ? `✅ Regalo registrado` : `✅ Venta registrada`);
     if (_fallasReserva.length) msgRes += " ⚠️ OJO: no se pudo apartar stock físico ("+_fallasReserva.join("; ")+"). Puede venderse doble — revisa el stock.";
-    const _resOk = { ok: true, mensaje: msgRes, idVenta, items: resumenItems, total: totalVenta, cliente: clienteId, esReserva, envio: Number(envio)||0, totalConEnvio: totalVenta + (Number(envio)||0), metodoPago: metodoReal, pagos: pagosNorm };
+    const _resOk = { ok: true, mensaje: msgRes, idVenta, items: resumenItems, total: totalVenta, cliente: clienteId, esReserva, envio: Number(envio)||0, totalConEnvio: totalVenta + (Number(envio)||0), metodoPago: metodoReal, pagos: pagosNorm, tipoTarjeta: tipoTarjetaReal };
     _opRegistrar(_opId, _resOk);
     return _resOk;
 

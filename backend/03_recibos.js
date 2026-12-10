@@ -67,6 +67,15 @@ function _reciboHtmlTermico(d){
     + fila2("TOTAL","$"+d.total,42,true)
     + ((d.pagos&&d.pagos.length) ? d.pagos.map(function(p){ return fila2("Pago "+esc(p.metodo),"$"+(Number(p.monto)||0),24,false); }).join("") : "")
     + sep
+    + (d.fact
+        ? "<div style='text-align:center;font-size:24px'>"
+          + "<div style='font-weight:bold;font-size:26px'>&iquest;Necesitas factura?</div>"
+          + "Escanea el QR o entra a<br><span style='font-size:21px'>"+esc(d.fact.portal)+"</span><br>"
+          + "Folio: <b>"+esc(d.fact.folio)+"</b><br>Clave: <b style='font-size:32px;letter-spacing:4px'>"+esc(d.fact.clave)+"</b>"
+          + "<img src='data:image/png;base64,"+d.fact.qr+"' style='display:block;margin:10px auto'>"   // tamaño natural: escalar lo deja borroso en térmica
+          + "<div style='font-size:20px'>Factura hasta el "+esc(d.fact.limite)+"</div>"
+          + "</div>" + sep
+        : "")
     + "<div style='text-align:center;font-size:24px'>"+esc(d.pie)+(d.instagram?"<br>"+esc(d.instagram):"")+"</div>"
     + "<div style='height:40px'></div>"
     + "</div>";
@@ -80,17 +89,23 @@ function generarReciboPDF(idVenta, sesion, soloHtml){
   if(!idVenta) return {ok:false,error:"Falta idVenta."};
   var ss=SpreadsheetApp.getActiveSpreadsheet();
   var h=ss.getSheetByName("Ventas"); var datos=h.getDataRange().getValues(); var H=datos[0];
-  var iAnul=H.indexOf("estado_anul"), iEnv=H.indexOf("envio_monto"), iPagos=H.indexOf("pagos");
-  var lineas=[], info=null, total=0, envio=0, pagos=[];
+  var iAnul=H.indexOf("estado_anul"), iEnv=H.indexOf("envio_monto"), iPagos=H.indexOf("pagos"), iTipoTarj=H.indexOf("tipo_tarjeta"), iTipoOp=H.indexOf("tipo_op");
+  var lineas=[], info=null, total=0, envio=0, pagos=[], tipoTarj="";
   for(var i=1;i<datos.length;i++){ var r=datos[i]; if(String(r[0])!==String(idVenta)) continue;
     if(iAnul!==-1 && r[iAnul]==="ANULADO") continue;
     lineas.push({sabor:r[4],tamano:r[5],cant:Number(r[6])||0,precio:Number(r[7])||0,sub:Number(r[8])||0});
     total+=Number(r[8])||0;
-    if(!info) info={fecha:r[1],usuario:r[2],sucursal:r[3],canal:r[9],metodo:r[10],cliente:r[12]};
+    if(!info) info={fecha:r[1],usuario:r[2],sucursal:r[3],canal:r[9],metodo:r[10],cliente:r[12],tipoOp:(iTipoOp!==-1?r[iTipoOp]:"")};
     if(iEnv!==-1 && Number(r[iEnv])>0) envio=Number(r[iEnv]);
     if(iPagos!==-1 && r[iPagos]) pagos=_pagosLeer(r[iPagos]).pagos;   // v7.2 — solo la primera fila lo trae
+    if(iTipoTarj!==-1 && r[iTipoTarj] && !tipoTarj) tipoTarj=String(r[iTipoTarj]);   // v8.1
   }
   if(!lineas.length) return {ok:false,error:"Venta no encontrada o anulada."};
+  // v8.1 — "Tarjeta" se imprime como "Tarjeta crédito" / "Tarjeta débito" cuando se capturó el tipo.
+  var _conTipo=function(m){ return (tipoTarj && m==="Tarjeta") ? "Tarjeta "+tipoTarj.toLowerCase() : m; };
+  var metodoOriginal=info.metodo;   // v8.2 — sin el "crédito/débito", para decidir si lleva clave de factura
+  info.metodo=_conTipo(info.metodo);
+  pagos=pagos.map(function(p){ return {metodo:_conTipo(p.metodo), monto:p.monto}; });
   var nombre=_cfgVal(ss,"negocio_nombre","Tarta Vasca");
   var suc=info.sucursal||"";
   var dir=_cfgVal(ss,"negocio_direccion_"+String(suc).toLowerCase(), _cfgVal(ss,"negocio_direccion",""));
@@ -99,6 +114,17 @@ function generarReciboPDF(idVenta, sesion, soloHtml){
   var fechaTxt = info.fecha instanceof Date ? Utilities.formatDate(info.fecha,TZ_MX,"dd/MM/yyyy HH:mm") : String(info.fecha||"").substring(0,16).replace("T"," ");
   var filas = lineas.map(function(l){ return "<tr><td>"+l.cant+"</td><td>"+l.sabor+" "+l.tamano+"</td><td style='text-align:right'>$"+l.precio+"</td><td style='text-align:right'>$"+l.sub+"</td></tr>"; }).join("");
   var totalFinal=total+envio;
+  // v8.2 — clave y QR para facturar. Se calcula aquí sin escribir ni llamar a Facturapi;
+  // si algo falla, factDatosRecibo regresa null y el recibo sale como siempre.
+  var fact = (typeof factDatosRecibo === "function")
+    ? factDatosRecibo(ss, idVenta, {fecha:info.fecha, usuario:info.usuario, canal:info.canal, metodo:metodoOriginal, tipoOp:info.tipoOp, total:totalFinal})
+    : null;
+  var factHtml = fact
+    ? "<div style='text-align:center;font-size:12px'><b>&iquest;Necesitas factura?</b><br>Escanea el QR o entra a <a href='"+fact.url+"'>"+fact.portal+"</a><br>"
+      + "Folio: <b>"+fact.folio+"</b> &middot; Clave: <b>"+fact.clave+"</b><br>"
+      + "<img src='data:image/png;base64,"+fact.qr+"' style='width:140px;margin:6px auto;display:block'>"
+      + "Factura hasta el "+fact.limite+"</div><hr>"
+    : "";
   var html="<div style='font-family:Arial,Helvetica,sans-serif;width:300px;margin:0 auto;color:#222'>"+
     "<div style='text-align:center'><div style='font-size:20px;font-weight:bold'>"+nombre+"</div>"+
     "<div style='font-size:12px'>Sucursal "+suc+"</div>"+
@@ -108,12 +134,12 @@ function generarReciboPDF(idVenta, sesion, soloHtml){
     "<table style='width:100%;font-size:12px;border-collapse:collapse'><thead><tr><th style='text-align:left'>Cant</th><th style='text-align:left'>Producto</th><th style='text-align:right'>P.U.</th><th style='text-align:right'>Importe</th></tr></thead><tbody>"+filas+"</tbody></table><hr>"+
     (envio>0?"<div style='font-size:12px;display:flex;justify-content:space-between'><span>Envio</span><span>$"+envio+"</span></div>":"")+
     "<div style='font-size:16px;font-weight:bold;display:flex;justify-content:space-between'><span>TOTAL</span><span>$"+totalFinal+"</span></div>"+
-    pagos.map(function(p){ return "<div style='font-size:12px;display:flex;justify-content:space-between'><span>Pago "+p.metodo+"</span><span>$"+(Number(p.monto)||0)+"</span></div>"; }).join("")+"<hr>"+
+    pagos.map(function(p){ return "<div style='font-size:12px;display:flex;justify-content:space-between'><span>Pago "+p.metodo+"</span><span>$"+(Number(p.monto)||0)+"</span></div>"; }).join("")+"<hr>"+factHtml+
     "<div style='text-align:center;font-size:11px'>"+_cfgVal(ss,"negocio_mensaje_pie","Gracias por tu compra!")+(ig?"<br>"+ig:"")+"</div></div>";
   var htmlTermico = _reciboHtmlTermico({
     nombre:nombre, sucursal:suc, direccion:dir, telefono:tel, instagram:ig,
     folio:idVenta, fecha:fechaTxt, usuario:info.usuario, metodo:info.metodo,
-    cliente:info.cliente, lineas:lineas, envio:envio, total:totalFinal, pagos:pagos,
+    cliente:info.cliente, lineas:lineas, envio:envio, total:totalFinal, pagos:pagos, fact:fact,
     pie:_cfgVal(ss,"negocio_mensaje_pie","Gracias por tu compra!")
   });
   if(soloHtml) return {ok:true, total:totalFinal, html:html, htmlTermico:htmlTermico};
