@@ -228,6 +228,14 @@
             <button type="button" class="btn-outline" id="btn-agregar-pago" onclick="agregarPago()" style="width:auto;font-size:12px;padding:7px 12px;margin-top:4px">+ Agregar método</button>
             <div id="pago-split-estado" style="font-size:12px;margin-top:10px"></div>
           </div>
+          <!-- v8.1 — tipo de tarjeta: obligatorio si el ticket se cobra (todo o en parte) con tarjeta -->
+          <div id="tipo-tarjeta-group" style="display:none;margin-top:12px">
+            <label class="form-label">Tipo de tarjeta *</label>
+            <div style="display:flex;gap:8px">
+              <button type="button" class="tipo-op-btn" id="tarj-credito" onclick="setTipoTarjeta('Crédito')">Crédito</button>
+              <button type="button" class="tipo-op-btn" id="tarj-debito" onclick="setTipoTarjeta('Débito')">Débito</button>
+            </div>
+          </div>
         </div>
         <div class="separador"></div>
         <div id="cliente-section">
@@ -1805,7 +1813,7 @@
   </div>
 </div>
 <div class="toast" id="toast"></div>
-<script defer src="app.js?v=20261129a"></script>
+<script defer src="app.js?v=20261209a"></script>
 <script defer src="reparto.js?v=20261101b"></script>
 <script defer src="caja.js?v=20260916"></script>
 <script defer src="arranque.js?v=20260916"></script>

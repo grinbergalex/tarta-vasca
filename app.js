@@ -708,6 +708,7 @@ function renderPagoDividido(soloEstado){
   if(!pagoDivididoDisponible()){          // regalo, merma o plataforma: el pago no se elige
     sec.style.display="none";
     S.pagoDividido=false; S.pagos=[];
+    renderTipoTarjeta();
     return;
   }
   sec.style.display="block";
@@ -715,6 +716,7 @@ function renderPagoDividido(soloEstado){
   L("modo-pago-dividido").classList.toggle("active", S.pagoDividido);
   L("metodo-pago-group").style.display = S.pagoDividido ? "none" : "block";
   box.style.display = S.pagoDividido ? "block" : "none";
+  renderTipoTarjeta();
   if(!S.pagoDividido) return;
   const cont=L("pago-split-filas");
   if(!soloEstado && cont){
@@ -734,6 +736,26 @@ function renderPagoDividido(soloEstado){
   else if(falta>0)                     est.innerHTML=`<span style="color:var(--accent);font-weight:600">Falta asignar $${falta.toLocaleString('es-MX')}</span> <span style="color:var(--muted)">de $${total.toLocaleString('es-MX')}</span>`;
   else                                 est.innerHTML=`<span style="color:var(--danger);font-weight:600">Te pasaste por $${Math.abs(falta).toLocaleString('es-MX')}</span> <span style="color:var(--muted)">(total $${total.toLocaleString('es-MX')})</span>`;
 }
+// v8.1 — Tipo de tarjeta (crédito/débito), para la forma de pago de la factura (04 / 28).
+// Se pide en cada venta que se cobre, toda o en parte, con tarjeta; no se arrastra a la siguiente.
+function ventaUsaTarjeta(){
+  if(!pagoDivididoDisponible()) return false;
+  if(S.pagoDividido) return S.pagos.some(p=>p.metodo==="Tarjeta");
+  return (L("venta-metodo")?.value||"")==="Tarjeta";
+}
+function renderTipoTarjeta(){
+  const g=L("tipo-tarjeta-group"); if(!g) return;
+  const usa=ventaUsaTarjeta();
+  g.style.display = usa ? "block" : "none";
+  if(!usa) S.tipoTarjeta="";
+  L("tarj-credito")?.classList.toggle("active", S.tipoTarjeta==="Crédito");
+  L("tarj-debito")?.classList.toggle("active", S.tipoTarjeta==="Débito");
+}
+function setTipoTarjeta(t){ S.tipoTarjeta=t; renderTipoTarjeta(); }
+document.addEventListener("change", e=>{
+  const id=e.target&&e.target.id;
+  if(id==="venta-metodo"||id==="venta-canal") setTimeout(renderTipoTarjeta,0);
+});
 function actualizarMetodoPago(){
   const canal=L("venta-canal")?.value;
   if(!canal) return;
@@ -1156,6 +1178,10 @@ L("btn-confirmar").addEventListener("click",async()=>{
         btn.disabled=false;btn.textContent="Confirmar venta ✓";return;
       }
     }
+    // v8.1 — con tarjeta hay que decir si es crédito o débito (va en la factura).
+    const usaTarj = tipoOp==="venta" && ventaUsaTarjeta();
+    if(usaTarj && !S.tipoTarjeta){toast("Indica si la tarjeta es de crédito o de débito","error");btn.disabled=false;btn.textContent="Confirmar venta ✓";return;}
+    const tipoTarjeta = usaTarj ? S.tipoTarjeta : "";
     const motivo = tipoOp==="regalo" ? L("op-motivo").value.trim() : "";
     if(tipoOp==="regalo"&&!motivo){toast("El motivo es obligatorio","error");btn.disabled=false;btn.textContent="Registrar regalo 🎁";return;}
     const plataforma=esPlataforma(canal);
@@ -1174,7 +1200,7 @@ L("btn-confirmar").addEventListener("click",async()=>{
       esPaquete: i.esPaquete === true,
       paqueteId: i.paqueteId || ""
     }));
-    const res=await api("registrarVenta",{items,canal,metodoPago:metodo,pagos,sucursal,cliente,tipoOp,motivo,opId:opIdNuevo()});
+    const res=await api("registrarVenta",{items,canal,metodoPago:metodo,pagos,tipoTarjeta,sucursal,cliente,tipoOp,motivo,opId:opIdNuevo()});
     if(res.ok){
       const total=S.carrito.reduce((s,i)=>s+i.subtotal,0);
       const desglose=(res.pagos&&res.pagos.length)?" ("+res.pagos.map(p=>`${p.metodo} $${p.monto.toLocaleString('es-MX')}`).join(" + ")+")":"";
@@ -1191,7 +1217,7 @@ L("btn-confirmar").addEventListener("click",async()=>{
 });
 function limpiarVenta(){
   S.carrito=[];S.clienteSel=null;S.costoEnvio=0;
-  S.pagoDividido=false;S.pagos=[];renderPagoDividido();
+  S.pagoDividido=false;S.pagos=[];S.tipoTarjeta="";renderPagoDividido();
   renderCarrito();
   L("cli-nombre").value="";L("cli-tel").value="";L("cli-email").value="";
   L("cli-encontrado").style.display="none";L("cli-nuevo").style.display="grid";

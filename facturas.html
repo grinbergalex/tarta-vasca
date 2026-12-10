@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Facturas · Tarta Vasca</title>
+<meta name="robots" content="noindex">
+<style>
+  :root{--marca:#C8602A;--tinta:#2b2118;--suave:#7a6a5c;--fondo:#faf6f1;--linea:#e7ddd2;--error:#b3261e;--ok:#1e7d4a}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:var(--fondo);color:var(--tinta);line-height:1.4}
+  header{background:#fff;border-bottom:1px solid var(--linea);padding:14px 16px;display:flex;align-items:center;justify-content:space-between;gap:10px}
+  header h1{margin:0;font-size:19px}
+  header small{color:var(--suave)}
+  main{max-width:760px;margin:0 auto;padding:16px 14px 60px}
+  .tarjeta{background:#fff;border:1px solid var(--linea);border-radius:12px;padding:14px 16px;margin-bottom:12px}
+  label{display:block;font-size:13px;color:var(--suave);margin:10px 0 4px}
+  input,select{width:100%;padding:10px 12px;font-size:16px;border:1px solid var(--linea);border-radius:8px;background:#fff;color:var(--tinta)}
+  button{padding:10px 14px;font-size:15px;font-weight:600;border:0;border-radius:9px;background:var(--marca);color:#fff;cursor:pointer}
+  button.sec{background:#fff;color:var(--marca);border:1px solid var(--marca)}
+  button.peligro{background:var(--error)}
+  button:disabled{opacity:.55;cursor:wait}
+  .buscar{display:flex;gap:8px}.buscar input{flex:1}
+  .msg{padding:11px 14px;border-radius:8px;font-size:14px;margin-bottom:12px}
+  .msg.error{background:#fdecea;color:var(--error)} .msg.ok{background:#e8f5ee;color:var(--ok)} .msg.aviso{background:#fff4e5;color:#8a5300}
+  .fila1{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+  .fila1 b{font-size:16px}
+  .dato{font-size:14px;margin:3px 0;color:var(--suave)} .dato b{color:var(--tinta);font-weight:600}
+  .estado{font-size:12px;font-weight:700;padding:3px 8px;border-radius:20px;white-space:nowrap}
+  .e-valid{background:#e8f5ee;color:var(--ok)} .e-cancelada{background:#fdecea;color:var(--error)} .e-pend{background:#fff4e5;color:#8a5300} .e-otro{background:#eee;color:#555}
+  .acciones{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+  .cancelar{margin-top:12px;border-top:1px dashed var(--linea);padding-top:10px}
+  .motivo{display:flex;gap:8px;align-items:flex-start;margin:8px 0;font-size:14px}
+  .motivo input{width:auto;margin-top:3px}
+  .oculto{display:none}
+  .nota{font-size:12px;color:var(--suave)}
+</style>
+</head>
+<body>
+<header>
+  <div><h1>Facturas</h1><small>Tarta Vasca · consultar y cancelar</small></div>
+  <small id="quien"></small>
+</header>
+<main>
+  <div id="msg" class="msg oculto"></div>
+
+  <section id="login" class="tarjeta oculto">
+    <p class="dato">Entra con tu usuario del sistema de Tarta Vasca.</p>
+    <label for="usu">Usuario</label><input id="usu" autocomplete="username">
+    <label for="pass">Contraseña</label><input id="pass" type="password" autocomplete="current-password">
+    <p><button id="btn-login">Entrar</button></p>
+  </section>
+
+  <section id="panel" class="oculto">
+    <div class="tarjeta">
+      <div class="buscar">
+        <input id="q" placeholder="Folio del ticket, RFC, nombre o UUID" autocomplete="off">
+        <button id="btn-buscar">Buscar</button>
+      </div>
+      <p class="nota">Sin búsqueda se muestran las últimas 100 facturas.</p>
+    </div>
+    <div id="lista"></div>
+  </section>
+</main>
+<script>
+const API_PROD = "https://script.google.com/macros/s/AKfycbxJfDX3lwu5AE9GDA1WGZ3_MP3AAGPsCz54CdzS_cnE9zxQArN1zLmjnZixwc2A13eF/exec";
+const q = new URLSearchParams(location.search);
+const apiParam = q.get("api") || "";
+const API = /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(apiParam) ? apiParam : API_PROD;
+// Misma sesión que la app (mismo sitio). Con otro servidor (?api=) se guarda aparte.
+const LLAVE_SESION = API === API_PROD ? "tv_sesion" : "tv_sesion_facturas_prueba";
+const $ = id => document.getElementById(id);
+let SES = null, MOTIVOS = {}, FACTS = [];
+
+function mensaje(t, tipo){ const m=$("msg"); if(!t){ m.className="msg oculto"; return; } m.textContent=t; m.className="msg "+(tipo||"error"); window.scrollTo({top:0,behavior:"smooth"}); }
+function pesos(n){ return "$"+Number(n||0).toLocaleString("es-MX",{minimumFractionDigits:2,maximumFractionDigits:2}); }
+function esc(s){ return String(s==null?"":s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+
+async function api(accion, datos){
+  const r = await fetch(API, {method:"POST", body:JSON.stringify(Object.assign({accion, token: SES && SES.token}, datos||{})), redirect:"follow"});
+  const res = await r.json();
+  if (!res.ok && /Sesión inválida|expirada/i.test(res.error||"")) { localStorage.removeItem(LLAVE_SESION); SES=null; mostrarLogin(); }
+  return res;
+}
+
+function mostrarLogin(){ $("panel").classList.add("oculto"); $("login").classList.remove("oculto"); $("quien").textContent=""; }
+
+async function entrar(){
+  mensaje("");
+  const b=$("btn-login"); b.disabled=true;
+  try{
+    const res = await api("login", {usuario:$("usu").value.trim(), password:$("pass").value, device_info:"Página de facturas"});
+    if(!res.ok){ mensaje(res.error||"No se pudo entrar."); return; }
+    if(res.debeCambiarPassword){ mensaje("Primero entra a la app de Tarta Vasca y crea tu contraseña nueva."); return; }
+    SES = {token:res.token, usuario:res.usuario, rol:res.rol, sucursal:res.sucursal, permisos:res.permisos};
+    try{ localStorage.setItem(LLAVE_SESION, JSON.stringify(SES)); }catch(e){}
+    $("pass").value="";
+    arrancar();
+  }catch(e){ mensaje("Sin conexión con el sistema."); }
+  finally{ b.disabled=false; }
+}
+
+function arrancar(){
+  $("login").classList.add("oculto"); $("panel").classList.remove("oculto");
+  $("quien").textContent = SES.usuario + (API !== API_PROD ? " · servidor de pruebas" : "");
+  buscar();
+}
+
+function claseEstado(e){
+  if(e==="valid"||/^vigente/.test(e)) return "e-valid";
+  if(e==="cancelada") return "e-cancelada";
+  if(e==="cancelacion_pendiente") return "e-pend";
+  return "e-otro";
+}
+function textoEstado(e){
+  return ({valid:"Vigente", cancelada:"Cancelada", cancelacion_pendiente:"Cancelación pendiente", prueba_archivada:"Prueba archivada"})[e] || e;
+}
+
+function pintar(){
+  if(!FACTS.length){ $("lista").innerHTML = '<div class="tarjeta"><p class="dato">No hay facturas con esa búsqueda.</p></div>'; return; }
+  $("lista").innerHTML = FACTS.map((f,i) => {
+    const individual = f.tipo === "Individual";
+    const vigente = f.estado === "valid" || /^vigente/.test(f.estado);
+    const motivos = Object.keys(MOTIVOS).map(k => `<label class="motivo"><input type="radio" name="mot-${i}" value="${k}"> <span><b>${k}</b> · ${esc(MOTIVOS[k])}</span></label>`).join("");
+    return `<div class="tarjeta">
+      <div class="fila1"><b>${esc(f.serieFolio||f.tipo)} · ${pesos(f.total)}</b><span class="estado ${claseEstado(f.estado)}">${esc(textoEstado(f.estado))}</span></div>
+      <p class="dato">${esc(f.tipo)} · ${esc(f.fecha)} · forma de pago <b>${esc(f.forma)}</b>${f.periodo?` · periodo ${esc(f.periodo)}`:""}</p>
+      <p class="dato">${individual ? `Cliente: <b>${esc(f.razon)}</b> (${esc(f.rfc)})${f.email?` · ${esc(f.email)}`:""}` : "Público en general"}</p>
+      <p class="dato">Ticket: <b>${esc(f.folios)}</b>${f.clave?` · clave para facturar <b>${esc(f.clave)}</b>`:""}</p>
+      <p class="dato">UUID: ${esc(f.uuid)}</p>
+      ${f.notas?`<p class="nota">${esc(f.notas)}</p>`:""}
+      <div class="acciones">
+        <button class="sec" data-acc="pdf" data-i="${i}">PDF</button>
+        <button class="sec" data-acc="xml" data-i="${i}">XML</button>
+        ${vigente?`<button class="peligro" data-acc="abrir" data-i="${i}">Cancelar factura…</button>`:""}
+      </div>
+      ${vigente?`<div class="cancelar oculto" id="canc-${i}">
+        <p class="dato"><b>¿Por qué se cancela?</b></p>${motivos}
+        <label class="motivo"><input type="checkbox" id="seguro-${i}"> <span>Entiendo que la cancelación se manda al SAT y <b>no se puede deshacer</b>.</span></label>
+        <div class="acciones"><button class="peligro" data-acc="cancelar" data-i="${i}">Cancelar ante el SAT</button><button class="sec" data-acc="cerrar" data-i="${i}">No, regresar</button></div>
+      </div>`:""}
+    </div>`;
+  }).join("");
+}
+
+async function buscar(){
+  mensaje("");
+  const b=$("btn-buscar"); b.disabled=true; b.textContent="Buscando…";
+  try{
+    const res = await api("facturaListar", {q:$("q").value.trim()});
+    if(!res.ok){ if(SES) mensaje(res.error||"No se pudo consultar."); return; }
+    MOTIVOS = res.motivos||{}; FACTS = res.facturas||[];
+    pintar();
+    if(res.prueba) mensaje("Llave de PRUEBA de Facturapi: nada de esto llega al SAT.", "aviso");
+  }catch(e){ mensaje("Sin conexión con el sistema."); }
+  finally{ b.disabled=false; b.textContent="Buscar"; }
+}
+
+async function descargar(f, tipo, boton){
+  mensaje(""); boton.disabled=true;
+  try{
+    const res = await api("facturaDescargarAdmin", {facturapiId:f.id, tipo});
+    if(!res.ok){ mensaje(res.error||"No se pudo descargar."); return; }
+    const bytes = Uint8Array.from(atob(res.base64), c => c.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([bytes], {type: tipo==="xml"?"application/xml":"application/pdf"}));
+    const a=document.createElement("a"); a.href=url; a.download=(f.serieFolio||"Factura")+"_"+f.folios.replace(/\s/g,"")+"."+tipo; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url), 30000);
+  }catch(e){ mensaje("Sin conexión con el sistema."); }
+  finally{ boton.disabled=false; }
+}
+
+async function cancelar(i, boton){
+  const f = FACTS[i];
+  const elegido = document.querySelector(`input[name="mot-${i}"]:checked`);
+  if(!elegido){ mensaje("Elige el motivo de la cancelación."); return; }
+  if(!$("seguro-"+i).checked){ mensaje("Marca la casilla de que entiendes que no se puede deshacer."); return; }
+  mensaje(""); boton.disabled=true; boton.textContent="Cancelando…";
+  try{
+    const res = await api("facturaCancelar", {facturapiId:f.id, motivo:elegido.value});
+    if(!res.ok){ mensaje(res.error||"No se pudo cancelar."); return; }
+    mensaje(res.mensaje + (res.prueba?" (prueba: no llegó al SAT)":""), res.estado==="cancelada"?"ok":"aviso");
+    await buscar();
+    mensaje(res.mensaje + (res.prueba?" (prueba: no llegó al SAT)":""), res.estado==="cancelada"?"ok":"aviso");
+  }catch(e){ mensaje("Sin conexión con el sistema. Antes de intentar otra vez, busca la factura: puede que sí se haya cancelado."); }
+  finally{ boton.disabled=false; boton.textContent="Cancelar ante el SAT"; }
+}
+
+$("lista").addEventListener("click", ev => {
+  const b = ev.target.closest("button[data-acc]"); if(!b) return;
+  const i = Number(b.dataset.i), acc = b.dataset.acc;
+  if(acc==="pdf"||acc==="xml") descargar(FACTS[i], acc, b);
+  else if(acc==="abrir") $("canc-"+i).classList.remove("oculto");
+  else if(acc==="cerrar") $("canc-"+i).classList.add("oculto");
+  else if(acc==="cancelar") cancelar(i, b);
+});
+$("btn-buscar").addEventListener("click", buscar);
+$("q").addEventListener("keydown", e => { if(e.key==="Enter") buscar(); });
+$("btn-login").addEventListener("click", entrar);
+$("pass").addEventListener("keydown", e => { if(e.key==="Enter") entrar(); });
+if(q.get("q")) $("q").value = q.get("q");
+try{ SES = JSON.parse(localStorage.getItem(LLAVE_SESION)||"null"); }catch(e){ SES=null; }
+if(SES && SES.token) arrancar(); else mostrarLogin();
+</script>
+</body>
+</html>

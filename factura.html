@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Factura tu compra · Tarta Vasca</title>
+<meta name="robots" content="noindex">
+<style>
+  :root{--marca:#C8602A;--tinta:#2b2118;--suave:#7a6a5c;--fondo:#faf6f1;--linea:#e7ddd2;--error:#b3261e;--ok:#1e7d4a}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:var(--fondo);color:var(--tinta);line-height:1.45}
+  header{background:#fff;border-bottom:1px solid var(--linea);padding:18px 16px;text-align:center}
+  header h1{margin:0;font-size:22px;letter-spacing:.5px}
+  header p{margin:4px 0 0;color:var(--suave);font-size:14px}
+  main{max-width:520px;margin:0 auto;padding:18px 16px 48px}
+  .tarjeta{background:#fff;border:1px solid var(--linea);border-radius:12px;padding:18px;margin-bottom:16px}
+  h2{font-size:17px;margin:0 0 12px}
+  label{display:block;font-size:13px;color:var(--suave);margin:12px 0 4px}
+  input,select{width:100%;padding:11px 12px;font-size:16px;border:1px solid var(--linea);border-radius:8px;background:#fff;color:var(--tinta)}
+  input:focus,select:focus{outline:2px solid var(--marca);border-color:var(--marca)}
+  .fila{display:flex;gap:10px}.fila>div{flex:1}
+  button{width:100%;margin-top:16px;padding:13px;font-size:16px;font-weight:600;border:0;border-radius:10px;background:var(--marca);color:#fff;cursor:pointer}
+  button.secundario{background:#fff;color:var(--marca);border:1px solid var(--marca)}
+  button:disabled{opacity:.6;cursor:wait}
+  .msg{padding:12px 14px;border-radius:8px;font-size:14px;margin-bottom:16px}
+  .msg.error{background:#fdecea;color:var(--error)}
+  .msg.ok{background:#e8f5ee;color:var(--ok)}
+  .msg.aviso{background:#fff4e5;color:#8a5300}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  td{padding:6px 0;border-bottom:1px solid var(--linea);vertical-align:top}
+  td.n{text-align:right;white-space:nowrap}
+  .total td{font-weight:700;border-bottom:0;font-size:16px}
+  .dato{font-size:14px;margin:2px 0}.dato b{font-weight:600}
+  .nota{font-size:12px;color:var(--suave);margin-top:6px}
+  .oculto{display:none}
+  .uuid{font-family:monospace;font-size:13px;word-break:break-all}
+</style>
+</head>
+<body>
+<header>
+  <h1>Tarta Vasca</h1>
+  <p>Factura tu compra</p>
+</header>
+<main>
+  <div id="msg" class="msg oculto"></div>
+
+  <section id="paso-buscar" class="tarjeta">
+    <h2>1. Tu ticket</h2>
+    <label for="folio">Folio del ticket</label>
+    <input id="folio" inputmode="numeric" autocomplete="off" placeholder="Ej. 1796873519644">
+    <label for="clave">Clave para facturar</label>
+    <input id="clave" autocomplete="off" maxlength="6" placeholder="6 letras y números" style="text-transform:uppercase;letter-spacing:3px">
+    <p class="nota">Los dos vienen al final de tu ticket. Si escaneaste el QR ya están llenos.</p>
+    <button id="btn-buscar">Buscar mi compra</button>
+  </section>
+
+  <section id="paso-compra" class="tarjeta oculto">
+    <h2>Tu compra</h2>
+    <p class="dato">Folio: <b id="c-folio"></b></p>
+    <p class="dato">Fecha: <b id="c-fecha"></b> · Sucursal <b id="c-sucursal"></b></p>
+    <p class="dato">Forma de pago: <b id="c-forma"></b></p>
+    <table id="c-tabla"></table>
+    <p class="nota" id="c-limite"></p>
+  </section>
+
+  <section id="paso-datos" class="tarjeta oculto">
+    <h2>2. Tus datos fiscales</h2>
+    <label for="rfc">RFC</label>
+    <input id="rfc" autocomplete="off" maxlength="13" style="text-transform:uppercase">
+    <label for="razon">Nombre o razón social</label>
+    <input id="razon" autocomplete="organization" style="text-transform:uppercase">
+    <p class="nota">Tal como aparece en tu Constancia de Situación Fiscal, sin "S.A. de C.V." ni otro régimen de capital.</p>
+    <label for="regimen">Régimen fiscal</label>
+    <select id="regimen"></select>
+    <div class="fila">
+      <div><label for="cp">Código postal fiscal</label><input id="cp" inputmode="numeric" maxlength="5"></div>
+      <div><label for="uso">Uso de la factura</label><select id="uso"></select></div>
+    </div>
+    <label for="email">Correo para recibir la factura</label>
+    <input id="email" type="email" autocomplete="email">
+    <button id="btn-facturar">Generar factura</button>
+    <p class="nota">Guardamos tus datos solo en este teléfono para la próxima vez.</p>
+  </section>
+
+  <section id="paso-listo" class="tarjeta oculto">
+    <h2>¡Listo!</h2>
+    <p id="l-texto" class="dato"></p>
+    <p class="dato">Folio fiscal (UUID):</p>
+    <p id="l-uuid" class="uuid"></p>
+    <button id="btn-pdf">Descargar PDF</button>
+    <button id="btn-xml" class="secundario">Descargar XML</button>
+  </section>
+</main>
+<script>
+// Servidor de producción. Para probar con el proyecto de pruebas se puede pasar ?api=<url /exec>
+// (solo se acepta una URL de Apps Script).
+const API_PROD = "https://script.google.com/macros/s/AKfycbxJfDX3lwu5AE9GDA1WGZ3_MP3AAGPsCz54CdzS_cnE9zxQArN1zLmjnZixwc2A13eF/exec";
+const q = new URLSearchParams(location.search);
+const apiParam = q.get("api") || "";
+const API = /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(apiParam) ? apiParam : API_PROD;
+const $ = id => document.getElementById(id);
+const GUARDADO = "tv_factura_datos";
+
+function mensaje(texto, tipo){ const m=$("msg"); if(!texto){ m.className="msg oculto"; return; } m.textContent=texto; m.className="msg "+(tipo||"error"); m.scrollIntoView({behavior:"smooth",block:"center"}); }
+function pesos(n){ return "$"+Number(n||0).toLocaleString("es-MX",{minimumFractionDigits:2,maximumFractionDigits:2}); }
+function folioYClave(){ return { folio:$("folio").value.trim(), clave:$("clave").value.trim().toUpperCase() }; }
+
+async function api(accion, datos, post){
+  const payload = Object.assign({accion}, datos);
+  const r = post
+    ? await fetch(API, {method:"POST", body:JSON.stringify(payload), redirect:"follow"})
+    : await fetch(API+"?data="+encodeURIComponent(JSON.stringify(payload)), {redirect:"follow"});
+  return r.json();
+}
+
+function llenarSelect(sel, opciones, elegido){
+  sel.innerHTML = '<option value="">Elige…</option>' + Object.keys(opciones).map(k => `<option value="${k}">${k} · ${opciones[k]}</option>`).join("");
+  if (elegido) sel.value = elegido;
+}
+
+function mostrarCompra(t){
+  $("c-folio").textContent = t.folio;
+  $("c-fecha").textContent = t.fecha;
+  $("c-sucursal").textContent = t.sucursal || "";
+  $("c-forma").textContent = t.formaPago || "—";
+  let filas = t.lineas.map(l => `<tr><td>${l.cant} × ${l.producto.replace(/</g,"&lt;")}</td><td class="n">${pesos(l.importe)}</td></tr>`).join("");
+  if (t.envio > 0) filas += `<tr><td>Envío a domicilio</td><td class="n">${pesos(t.envio)}</td></tr>`;
+  filas += `<tr class="total"><td>Total</td><td class="n">${pesos(t.total)}</td></tr>`;
+  $("c-tabla").innerHTML = filas;
+  $("c-limite").textContent = "Puedes facturar esta compra hasta el " + t.limite.split("-").reverse().join("/") + ".";
+  $("paso-compra").classList.remove("oculto");
+}
+
+async function buscar(){
+  mensaje("");
+  const fc = folioYClave();
+  if (!fc.folio || fc.clave.length !== 6) { mensaje("Escribe el folio y la clave de 6 caracteres de tu ticket."); return; }
+  const b = $("btn-buscar"); b.disabled = true; b.textContent = "Buscando…";
+  try {
+    const res = await api("facturaConsultar", fc);
+    if (!res.ok) { mensaje(res.error || "No pudimos encontrar tu compra."); return; }
+    mostrarCompra(res.ticket);
+    $("paso-buscar").classList.add("oculto");
+    if (res.prueba) mensaje("Modo de prueba: la factura no se envía al SAT.", "aviso");
+    if (res.yaFacturado) { listo(res.uuid, null); return; }
+    const g = JSON.parse(localStorage.getItem(GUARDADO) || "{}");
+    llenarSelect($("regimen"), res.regimenes, g.regimen);
+    llenarSelect($("uso"), res.usos, g.uso || "G03");
+    ["rfc","razon","cp","email"].forEach(k => { if (g[k]) $(k).value = g[k]; });
+    $("paso-datos").classList.remove("oculto");
+  } catch (e) {
+    mensaje("No hay conexión con el sistema. Intenta de nuevo en un momento.");
+  } finally { b.disabled = false; b.textContent = "Buscar mi compra"; }
+}
+
+async function facturar(){
+  mensaje("");
+  const cliente = { rfc:$("rfc").value.trim().toUpperCase(), razonSocial:$("razon").value.trim().toUpperCase(),
+                    regimen:$("regimen").value, cp:$("cp").value.trim(), uso:$("uso").value, email:$("email").value.trim() };
+  if (!cliente.rfc || !cliente.razonSocial || !cliente.regimen || !cliente.cp || !cliente.uso || !cliente.email) { mensaje("Llena todos los datos fiscales."); return; }
+  const b = $("btn-facturar"); b.disabled = true; b.textContent = "Generando tu factura…";
+  try {
+    const res = await api("facturaEmitir", Object.assign(folioYClave(), {cliente}), true);
+    if (!res.ok) { mensaje(res.error || "No se pudo generar la factura."); return; }
+    localStorage.setItem(GUARDADO, JSON.stringify({rfc:cliente.rfc, razon:cliente.razonSocial, regimen:cliente.regimen, cp:cliente.cp, uso:cliente.uso, email:cliente.email}));
+    $("paso-datos").classList.add("oculto");
+    listo(res.uuid, res.enviado ? res.email : "");
+    if (res.prueba) mensaje("Modo de prueba: esta factura no se envió al SAT.", "aviso");
+  } catch (e) {
+    mensaje("No hay conexión con el sistema. Revisa tu correo antes de intentar de nuevo: puede que la factura sí se haya generado.");
+  } finally { b.disabled = false; b.textContent = "Generar factura"; }
+}
+
+function listo(uuid, email){
+  $("l-texto").textContent = email ? "Tu factura se generó y te la enviamos a " + email + "." : "Esta compra ya está facturada. Puedes descargarla aquí.";
+  $("l-uuid").textContent = uuid || "";
+  $("paso-listo").classList.remove("oculto");
+}
+
+async function descargar(tipo){
+  mensaje("");
+  const b = $(tipo === "xml" ? "btn-xml" : "btn-pdf"); const txt = b.textContent;
+  b.disabled = true; b.textContent = "Descargando…";
+  try {
+    const res = await api("facturaDescargar", Object.assign(folioYClave(), {tipo}));
+    if (!res.ok) { mensaje(res.error || "No se pudo descargar."); return; }
+    const bytes = Uint8Array.from(atob(res.base64), c => c.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([bytes], {type: tipo === "xml" ? "application/xml" : "application/pdf"}));
+    const a = document.createElement("a"); a.href = url; a.download = res.nombre; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  } catch (e) { mensaje("No hay conexión con el sistema. Intenta de nuevo."); }
+  finally { b.disabled = false; b.textContent = txt; }
+}
+
+$("btn-buscar").addEventListener("click", buscar);
+$("btn-facturar").addEventListener("click", facturar);
+$("btn-pdf").addEventListener("click", () => descargar("pdf"));
+$("btn-xml").addEventListener("click", () => descargar("xml"));
+if (q.get("f")) $("folio").value = q.get("f");
+if (q.get("c")) $("clave").value = q.get("c");
+if (q.get("f") && q.get("c")) buscar();
+</script>
+</body>
+</html>
