@@ -43,8 +43,11 @@ const MINIMO_PIEZAS_PARA_CONFIAR_EN_HOJA = 1;
 
 // ---------------------------------------------------------------- Entradas
 
-// Corrida manual desde el editor: manda el reporte y nunca escribe.
+// Corrida manual desde el editor: manda el reporte y nunca escribe. Pide un token
+// nuevo para que tome los permisos que se le acaben de dar a la app en Shopify
+// (el token guardado dura 23 h y trae los permisos de cuando se emitió).
 function revisarInventario() {
+  CacheService.getScriptCache().remove("shopify_token");
   return sincronizarInventario_({ aplicar: false, correoSiempre: true });
 }
 
