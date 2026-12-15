@@ -51,6 +51,17 @@ function revisarInventario() {
   return sincronizarInventario_({ aplicar: false, correoSiempre: true });
 }
 
+// Interruptores desde el editor: la pantalla de Propiedades no deja editarlas
+// cuando el proyecto pasa de 50 (los pedidos cerrados guardan una cada uno).
+function encenderInventario() {
+  PropertiesService.getScriptProperties().setProperty("INVENTARIO_MODO", "APLICAR");
+  return sincronizarInventario();
+}
+
+function apagarInventario() {
+  PropertiesService.getScriptProperties().setProperty("INVENTARIO_MODO", "REVISAR");
+}
+
 // La que corre el disparador. Aplica solo si INVENTARIO_MODO = APLICAR.
 function sincronizarInventario() {
   const modo = String(PropertiesService.getScriptProperties().getProperty("INVENTARIO_MODO") || "REVISAR").toUpperCase();
