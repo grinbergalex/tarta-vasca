@@ -79,7 +79,8 @@ function sincronizar() {
   return sincronizar_({ aplicar: modo === "APLICAR", correoSiempre: false });
 }
 
-// Instala los dos relojes: catálogo cada 15 min (sincronizar) y pedidos cada 5 min
+// Instala los relojes: inventario cada 5 min (sincronizarInventario, Inventario.js; no
+// escribe mientras INVENTARIO_MODO no sea APLICAR), catálogo cada 15 min (sincronizar) y pedidos cada 5 min
 // (registrarPedidosShopify, que no registra nada mientras VENTAS_MODO no sea UNO o
 // APLICAR). Los pedidos van más seguido porque un pedido "para hoy" aparta las
 // piezas en la sucursal hasta que entra al sistema.
@@ -89,6 +90,7 @@ function instalarDisparadores() {
   desinstalarDisparadores();
   ScriptApp.newTrigger("sincronizar").timeBased().everyMinutes(MINUTOS_CATALOGO).create();
   ScriptApp.newTrigger("registrarPedidosShopify").timeBased().everyMinutes(MINUTOS_PEDIDOS).create();
+  ScriptApp.newTrigger("sincronizarInventario").timeBased().everyMinutes(MINUTOS_INVENTARIO).create();
 }
 
 function desinstalarDisparadores() {
@@ -327,8 +329,8 @@ function obtenerToken_() {
   return token;
 }
 
-function llamarShopify_(token, consulta, variables) {
-  const respuesta = UrlFetchApp.fetch("https://" + TIENDA_MYSHOPIFY + "/admin/api/" + VERSION_API + "/graphql.json", {
+function llamarShopify_(token, consulta, variables, version) {
+  const respuesta = UrlFetchApp.fetch("https://" + TIENDA_MYSHOPIFY + "/admin/api/" + (version || VERSION_API) + "/graphql.json", {
     method: "post", contentType: "application/json", muteHttpExceptions: true,
     headers: { "X-Shopify-Access-Token": token },
     payload: JSON.stringify({ query: consulta, variables: variables })
