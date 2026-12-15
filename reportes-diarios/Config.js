@@ -4,6 +4,7 @@
 
 const ID_HOJA_SISTEMA = "1If_QmZL89krnRfX2DlJaHSp9VD7FE2fO766pd-rvcyI";
 const NOMBRE_TABLERO = "Tarta Vasca — Tablero en vivo (se llena solo, no editar)";
+const NOMBRE_DOCUMENTO = "Tarta Vasca — Reporte en vivo para Claude (se llena solo, no editar)";
 
 // México no tiene horario de verano desde 2022: CDMX es UTC-6 todo el año.
 const DESFASE_CDMX_HORAS = -6;
@@ -32,5 +33,6 @@ const HORA_CORREO_NOCHE = 19;
 const PROP_DESTINATARIOS = "DESTINATARIOS";
 const PROP_MODO_PRUEBA = "MODO_PRUEBA";
 const PROP_TABLERO_ID = "TABLERO_ID";
+const PROP_DOCUMENTO_ID = "DOCUMENTO_ID";
 const PROP_ULTIMO_AVISO_ERROR = "ULTIMO_AVISO_ERROR";
 const MINUTOS_ENTRE_AVISOS_ERROR = 180;

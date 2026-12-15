@@ -10,6 +10,13 @@ function abrirTablero() {
   return ss;
 }
 
+function ponerPrimera(ss, nombre) {
+  const h = ss.getSheetByName(nombre);
+  if (h.getIndex() === 1) return;
+  ss.setActiveSheet(h);
+  ss.moveActiveSheet(1);
+}
+
 function escribirPestana(ss, nombre, filas) {
   let h = ss.getSheetByName(nombre);
   if (!h) h = ss.insertSheet(nombre);
@@ -50,7 +57,7 @@ function productosPorSucursal(ventas, filtro) {
     mapa[k][4] += r.total;
   });
   return [["Grupo", "Sabor", "Tamaño", "Piezas", "Venta"]].concat(
-    Object.keys(mapa).map(k => mapa[k]).sort((a, b) => a[0].localeCompare(b[0]) || b[4] - a[4]));
+    Object.keys(mapa).map(k => mapa[k]).sort((a, b) => b[4] - a[4]));
 }
 
 function filasPedidos(pe) {
@@ -74,7 +81,63 @@ function filasInventario(inv) {
       if (!inv[s].detalle.some(i => i.sabor === a.sabor && i.tamano === a.tamano)) filas.push([s, a.sabor, a.tamano, 0, "AGOTADO"]);
     });
   });
-  return filas;
+  // Alertas primero: el conector de Drive solo le muestra a Claude las primeras ~40 filas de cada pestaña.
+  const peso = f => (f[4] === "AGOTADO" ? 0 : (f[4] === "BAJO" ? 1 : 2));
+  return [filas[0]].concat(filas.slice(1).sort((a, b) => peso(a) - peso(b)));
+}
+
+// Pestaña "Resumen": todo lo importante en renglones de texto, para que Claude lo lea completo
+// aunque el conector recorte las pestañas largas.
+function filasResumen(hoy, ayer, ahora) {
+  const L = [];
+  const linea = t => L.push([t]);
+  const grupos = d => GRUPOS_REPORTE.map(g => g + " " + pesos(d.actual.porGrupo[g].venta) +
+    " (" + cambio(d.actual.porGrupo[g].venta, d.anterior.porGrupo[g].venta).texto + ")").join(" · ");
+  linea("RESUMEN DE LA TARTA VASCA · actualizado " + Utilities.formatDate(ahora, "America/Mexico_City", "yyyy-MM-dd HH:mm") + " (hora CDMX)");
+  linea("");
+  linea("HOY " + hoy.dia + " hasta las " + hoy.hora + ": venta " + pesos(hoy.actual.total.venta) + " vs " + pesos(hoy.anterior.total.venta) +
+    " el " + etiquetaDiaCorta(hoy.comparado) + " a la misma hora (" + cambio(hoy.actual.total.venta, hoy.anterior.total.venta).texto + "). " +
+    entero(hoy.actual.mostrador.tickets) + " tickets de mostrador, ticket promedio " + pesos(hoy.actual.mostrador.ticketPromedio) +
+    ", " + entero(hoy.actual.total.piezas) + " piezas, efectivo " + pesos(hoy.actual.total.efectivo) + ".");
+  linea("Hoy por sucursal: " + grupos(hoy));
+  linea("Hoy lo más vendido: " + (hoy.actual.productos.slice(0, 5).map(p => p.sabor + " " + p.tamano.toLowerCase() + " " + entero(p.piezas) + " pz").join(", ") || "sin ventas aún"));
+  linea("");
+  linea("AYER " + ayer.dia + " (día completo): venta " + pesos(ayer.actual.total.venta) + " vs " + pesos(ayer.anterior.total.venta) +
+    " el " + etiquetaDiaCorta(ayer.comparado) + " (" + cambio(ayer.actual.total.venta, ayer.anterior.total.venta).texto + "). " +
+    entero(ayer.actual.mostrador.tickets) + " tickets de mostrador, ticket promedio " + pesos(ayer.actual.mostrador.ticketPromedio) +
+    ", " + entero(ayer.actual.total.piezas) + " piezas.");
+  linea("Ayer por sucursal: " + grupos(ayer));
+  linea("Ayer lo más vendido: " + ayer.actual.productos.slice(0, 5).map(p => p.sabor + " " + p.tamano.toLowerCase() + " " + entero(p.piezas) + " pz").join(", "));
+  linea("Ayer por forma de pago: " + Object.keys(ayer.actual.porMetodo).map(m => m + " " + pesos(ayer.actual.porMetodo[m])).join(" · "));
+  if (ayer.mermas.length) linea("Mermas de ayer: " + ayer.mermas.map(m => m.sucursal + " " + entero(m.piezas) + " " + m.sabor + " " + m.tamano.toLowerCase()).join(", "));
+  if (ayer.cortesias.length) linea("Cortesías de ayer: " + entero(ayer.cortesias.reduce((s, c) => s + c.piezas, 0)) + " piezas a $0");
+  linea("");
+  const m = hoy.mes;
+  linea("MES " + m.nombreMes + " (1 al " + m.dia + "): venta " + pesos(m.actual.total.venta) + ", " + entero(m.actual.total.piezas) + " piezas. " +
+    "Al cierre de ayer " + pesos(m.completo.total.venta) + " vs " + pesos(m.anterior.total.venta) + " en los mismos días de " + m.nombreMesAnterior +
+    " (" + cambio(m.completo.total.venta, m.anterior.total.venta).texto + "). Si sigue el ritmo cierra en " + pesos(m.proyeccion) +
+    "; " + m.nombreMesAnterior + " cerró en " + pesos(m.anteriorCompleto.total.venta) + ".");
+  linea("Metas de piezas del mes: " + m.metasGrupo.filter(x => x.meta).map(x => x.grupo + " " + entero(x.piezas) + "/" + entero(x.meta) +
+    " (" + Math.round(x.avance * 100) + "%, al ritmo " + entero(x.proyeccionPiezas) + ")").join(" · ") +
+    ". Vamos en el día " + m.diasCompletos + " de " + m.totalDias + ".");
+  linea("Semana pasada (lun " + ayer.semanaPasadaDesde + "): " + pesos(ayer.semanaPasada.total.venta) + ".");
+  linea("");
+  SUCURSALES_REPORTE.forEach(s => {
+    const x = hoy.inventario[s];
+    linea("INVENTARIO " + s + " (" + entero(x.total) + " piezas): agotado: " +
+      (x.agotados.map(i => i.sabor + " " + i.tamano.toLowerCase()).join(", ") || "nada") +
+      " · bajo: " + (x.bajos.map(i => i.sabor + " " + i.tamano.toLowerCase() + " " + i.piezas).join(", ") || "nada"));
+  });
+  linea("");
+  const pe = hoy.pedidos, txt = p => p.referencia + " " + p.sucursal + (p.canal === "Domicilio" ? " a domicilio" : "") + ": " + p.piezas.join(", ") + (p.entrega ? " (" + p.entrega + ")" : "");
+  linea("PEDIDOS para hoy: " + (pe.paraHoy.map(txt).join("; ") || "ninguno"));
+  linea("Pedidos por revisar (no se registraron como entregados): " + (pe.porRevisar.map(txt).join("; ") || "ninguno"));
+  linea("Pedidos próximos 7 días: " + (pe.proximos.map(txt).join("; ") || "ninguno"));
+  linea("");
+  linea("CAJA hoy: " + hoy.caja.map(c => c.sucursal + " " + c.estado).join(" · ") + ". Ayer: " + ayer.caja.map(c => c.sucursal + " " + c.estado).join(" · ") + ".");
+  linea("");
+  linea("Detalle en las demás pestañas (Hoy, Ayer, Mes, Productos_*, Inventario, Pedidos, Caja, Dias). Reglas en Leeme.");
+  return L;
 }
 
 function filasMes(m) {
@@ -98,6 +161,7 @@ const LEEME = [
   ["Actualizado (hora CDMX):", ""],
   [],
   ["Pestaña", "Qué tiene"],
+  ["Resumen", "LEER PRIMERO. Todo lo importante en texto: hoy, ayer, mes, metas, inventario, pedidos y caja."],
   ["Hoy", "Ventas de hoy hasta la hora de actualización, por sucursal, contra el mismo día de la semana pasada a la misma hora."],
   ["Ayer", "Cierre completo de ayer contra el mismo día de la semana pasada."],
   ["Productos_hoy / Productos_ayer", "Piezas y venta por sucursal, sabor y tamaño."],
@@ -113,26 +177,63 @@ const LEEME = [
 ];
 
 function refrescarTableroCon(fuente, ahora) {
-  const ss = abrirTablero();
   const hoy = armarDatos(fuente, ahora, "corte");
   const ayer = armarDatos(fuente, ahora, "manana");
   const leeme = LEEME.map(f => f.slice());
   leeme[1][1] = Utilities.formatDate(ahora, "America/Mexico_City", "yyyy-MM-dd HH:mm");
-  escribirPestana(ss, "Leeme", leeme);
-  escribirPestana(ss, "Hoy", filasResumenDia("Hoy " + hoy.dia + " hasta las " + hoy.hora, hoy));
-  escribirPestana(ss, "Ayer", filasResumenDia("Ayer " + ayer.dia + " (día completo)", ayer));
-  escribirPestana(ss, "Productos_hoy", productosPorSucursal(fuente.ventas, p => p.ymd === hoy.dia));
-  escribirPestana(ss, "Productos_ayer", productosPorSucursal(fuente.ventas, p => p.ymd === ayer.dia));
-  escribirPestana(ss, "Mes", filasMes(hoy.mes));
-  escribirPestana(ss, "Productos_mes", productosPorSucursal(fuente.ventas, p => p.y === hoy.mes.y && p.m === hoy.mes.m));
-  escribirPestana(ss, "Inventario", filasInventario(hoy.inventario));
-  escribirPestana(ss, "Pedidos", filasPedidos(hoy.pedidos));
-  escribirPestana(ss, "Caja", [["Día", "Sucursal", "Estado", "Abrió", "Efectivo al abrir"]]
-    .concat(hoy.caja.map(c => [hoy.dia, c.sucursal, c.estado, c.aperturaPor || "", c.efectivoApertura || ""]))
-    .concat(ayer.caja.map(c => [ayer.dia, c.sucursal, c.estado, c.aperturaPor || "", c.efectivoApertura || ""])));
-  escribirPestana(ss, "Dias", [["Fecha", "Grupo", "Venta", "Piezas", "Tickets", "Efectivo"]]
-    .concat(ventasPorDia(fuente.ventas, hoy.dia, DIAS_HISTORIA_TABLERO).map(x => [x.ymd, x.grupo, x.venta, x.piezas, x.tickets, x.efectivo])));
+  const pestanas = [
+    ["Resumen", filasResumen(hoy, ayer, ahora)],
+    ["Leeme", leeme],
+    ["Hoy", filasResumenDia("Hoy " + hoy.dia + " hasta las " + hoy.hora, hoy)],
+    ["Ayer", filasResumenDia("Ayer " + ayer.dia + " (día completo)", ayer)],
+    ["Productos_hoy", productosPorSucursal(fuente.ventas, p => p.ymd === hoy.dia)],
+    ["Productos_ayer", productosPorSucursal(fuente.ventas, p => p.ymd === ayer.dia)],
+    ["Mes", filasMes(hoy.mes)],
+    ["Productos_mes", productosPorSucursal(fuente.ventas, p => p.y === hoy.mes.y && p.m === hoy.mes.m)],
+    ["Inventario", filasInventario(hoy.inventario)],
+    ["Pedidos", filasPedidos(hoy.pedidos)],
+    ["Caja", [["Día", "Sucursal", "Estado", "Abrió", "Efectivo al abrir"]]
+      .concat(hoy.caja.map(c => [hoy.dia, c.sucursal, c.estado, c.aperturaPor || "", c.efectivoApertura || ""]))
+      .concat(ayer.caja.map(c => [ayer.dia, c.sucursal, c.estado, c.aperturaPor || "", c.efectivoApertura || ""]))],
+    ["Dias", [["Fecha", "Grupo", "Venta", "Piezas", "Tickets", "Efectivo"]]
+      .concat(ventasPorDia(fuente.ventas, hoy.dia, DIAS_HISTORIA_TABLERO).map(x => [x.ymd, x.grupo, x.venta, x.piezas, x.tickets, x.efectivo]))]
+  ];
+  const ss = abrirTablero();
+  pestanas.forEach(([nombre, filas]) => escribirPestana(ss, nombre, filas));
+  ponerPrimera(ss, "Resumen");
   const sobrante = ss.getSheetByName("Hoja 1") || ss.getSheetByName("Sheet1");
   if (sobrante && ss.getSheets().length > 1) ss.deleteSheet(sobrante);
+  escribirDocumento(pestanas);
   return ss.getUrl();
+}
+
+// ---------- El mismo contenido como Google Doc ----------
+// El conector de Drive le recorta a Claude cada pestaña de una hoja a ~40 filas;
+// un documento lo lee completo. Claude lee el documento; la hoja queda para verla a ojo.
+
+function abrirDocumento() {
+  const props = PropertiesService.getScriptProperties();
+  const id = props.getProperty(PROP_DOCUMENTO_ID);
+  if (id) return DocumentApp.openById(id);
+  const doc = DocumentApp.create(NOMBRE_DOCUMENTO);
+  props.setProperty(PROP_DOCUMENTO_ID, doc.getId());
+  return doc;
+}
+
+function textoDocumento(pestanas) {
+  const partes = [];
+  pestanas.forEach(([nombre, filas]) => {
+    partes.push("", "=== " + nombre.toUpperCase().replace(/_/g, " ") + " ===");
+    filas.forEach(f => {
+      const celdas = f.filter(c => c !== "" && c !== null && c !== undefined);
+      if (celdas.length) partes.push(celdas.join(" | "));
+    });
+  });
+  return partes.join("\n").trim();
+}
+
+function escribirDocumento(pestanas) {
+  const doc = abrirDocumento();
+  doc.getBody().setText(textoDocumento(pestanas));
+  doc.saveAndClose();
 }
