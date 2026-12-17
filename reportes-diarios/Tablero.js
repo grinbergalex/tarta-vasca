@@ -136,7 +136,7 @@ function filasResumen(hoy, ayer, ahora) {
   linea("");
   linea("CAJA hoy: " + hoy.caja.map(c => c.sucursal + " " + c.estado).join(" · ") + ". Ayer: " + ayer.caja.map(c => c.sucursal + " " + c.estado).join(" · ") + ".");
   linea("");
-  linea("Detalle en las demás pestañas (Hoy, Ayer, Mes, Productos_*, Inventario, Pedidos, Caja, Dias). Reglas en Leeme.");
+  linea("Detalle completo en la pestaña Completo; también en las demás (Hoy, Ayer, Mes, Productos_*, Inventario, Pedidos, Caja, Dias). Reglas en Leeme.");
   return L;
 }
 
@@ -162,6 +162,7 @@ const LEEME = [
   [],
   ["Pestaña", "Qué tiene"],
   ["Resumen", "LEER PRIMERO. Todo lo importante en texto: hoy, ayer, mes, metas, inventario, pedidos y caja."],
+  ["Completo", "LA QUE DEBE LEER CLAUDE: todas las pestañas juntas. Con el conector de Google Sheets, rango Completo!A1:B60. El conector de Drive recorta el contenido."],
   ["Hoy", "Ventas de hoy hasta la hora de actualización, por sucursal, contra el mismo día de la semana pasada a la misma hora."],
   ["Ayer", "Cierre completo de ayer contra el mismo día de la semana pasada."],
   ["Productos_hoy / Productos_ayer", "Piezas y venta por sucursal, sabor y tamaño."],
@@ -200,40 +201,32 @@ function refrescarTableroCon(fuente, ahora) {
   ];
   const ss = abrirTablero();
   pestanas.forEach(([nombre, filas]) => escribirPestana(ss, nombre, filas));
+  escribirPestana(ss, "Completo", filasCompleto(pestanas));
   ponerPrimera(ss, "Resumen");
   const sobrante = ss.getSheetByName("Hoja 1") || ss.getSheetByName("Sheet1");
   if (sobrante && ss.getSheets().length > 1) ss.deleteSheet(sobrante);
-  escribirDocumento(pestanas);
   return ss.getUrl();
 }
 
-// ---------- El mismo contenido como Google Doc ----------
-// El conector de Drive le recorta a Claude cada pestaña de una hoja a ~40 filas;
-// un documento lo lee completo. Claude lee el documento; la hoja queda para verla a ojo.
+// ---------- Todo el contenido en una sola pestaña, para Claude ----------
+// Claude la lee completa de una vez con el conector de Google Sheets (rango Completo!A1:B60).
+// El conector de Drive NO sirve para esto: recorta cada pestaña a ~10 filas y cada celda a ~600 letras.
+// Antes era un Google Doc: reescribirlo cada 10 min lo volvió tan lento que dejó de abrir.
 
-function abrirDocumento() {
-  const props = PropertiesService.getScriptProperties();
-  const id = props.getProperty(PROP_DOCUMENTO_ID);
-  if (id) return DocumentApp.openById(id);
-  const doc = DocumentApp.create(NOMBRE_DOCUMENTO);
-  props.setProperty(PROP_DOCUMENTO_ID, doc.getId());
-  return doc;
-}
-
-function textoDocumento(pestanas) {
-  const partes = [];
-  pestanas.forEach(([nombre, filas]) => {
-    partes.push("", "=== " + nombre.toUpperCase().replace(/_/g, " ") + " ===");
-    filas.forEach(f => {
-      const celdas = f.filter(c => c !== "" && c !== null && c !== undefined);
-      if (celdas.length) partes.push(celdas.join(" | "));
+function filasCompleto(pestanas) {
+  const filas = [["Sección", "Contenido"]];
+  pestanas.forEach(([nombre, tabla]) => {
+    let bloque = "";
+    tabla.forEach(f => {
+      const renglon = f.filter(v => v !== "" && v !== null && v !== undefined).join(" | ");
+      if (!renglon) return;
+      if (bloque && bloque.length + renglon.length > MAX_LETRAS_POR_CELDA) {
+        filas.push([nombre, bloque]);
+        bloque = "";
+      }
+      bloque += (bloque ? "\n" : "") + renglon;
     });
+    if (bloque) filas.push([nombre, bloque]);
   });
-  return partes.join("\n").trim();
-}
-
-function escribirDocumento(pestanas) {
-  const doc = abrirDocumento();
-  doc.getBody().setText(textoDocumento(pestanas));
-  doc.saveAndClose();
+  return filas;
 }

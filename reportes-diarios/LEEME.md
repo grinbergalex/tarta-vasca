@@ -1,6 +1,6 @@
 # Reportes diarios (proyecto de Apps Script aparte)
 
-Manda el reporte a las 7:00 (cierre de ayer + mes) y a las 13:00 y 19:00 (cómo va hoy a esa hora contra el mismo día de la semana pasada + mes), todos los días. Además llena la hoja "Tablero en vivo" cada 10 minutos (7:00 a 22:00), que es lo que lee Claude cuando Rebeca pregunta desde el celular.
+Manda el reporte a las 7:00 (cierre de ayer + mes) y a las 13:00 y 19:00 (cómo va hoy a esa hora contra el mismo día de la semana pasada + mes), todos los días. Además llena la hoja "Tablero en vivo" cada 10 minutos (7:00 a 22:00), que es lo que lee Claude cuando Rebeca pregunta desde el celular: pestaña **Completo**, con el conector de **Google Sheets** (rango `Completo!A1:B60`). El conector de Drive recorta las pestañas y no sirve para el detalle.
 
 - **Solo lee** la hoja del sistema (`ID_HOJA_SISTEMA`). Nunca escribe en ella ni toca `backend/`.
 - Proyecto: https://script.google.com/d/1QDPL2jt2l_S0bb9Rj_k-4vkTOQhE9EWHyQAMPKDB95qWXjqjszueGqfk/edit (cuenta grinbergalex@gmail.com).
