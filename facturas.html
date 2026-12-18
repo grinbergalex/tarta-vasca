@@ -38,7 +38,7 @@
 </head>
 <body>
 <header>
-  <div><h1>Facturas</h1><small>Tarta Vasca · consultar y cancelar</small></div>
+  <div><h1>Facturas</h1><small>Tarta Vasca · consultar, cancelar y facturar compras de la global</small></div>
   <small id="quien"></small>
 </header>
 <main>
@@ -60,6 +60,20 @@
       <p class="nota">Sin búsqueda se muestran las últimas 100 facturas.</p>
     </div>
     <div id="lista"></div>
+
+    <div class="tarjeta" id="sacar">
+      <div class="fila1"><b>Cliente que pide factura de una compra que ya entró en la global</b></div>
+      <p class="nota">El sistema cancela la factura global con motivo 04, emite otra global sin esa compra y timbra la factura del cliente (procedimiento de Braun, 17-dic-2026). También sirve para facturar una compra que todavía nadie ha facturado.</p>
+      <label for="sg-folio">Folio del ticket</label><input id="sg-folio" placeholder="VTA-… o los números del recibo" autocomplete="off">
+      <label for="sg-rfc">RFC</label><input id="sg-rfc" autocomplete="off" style="text-transform:uppercase">
+      <label for="sg-razon">Nombre o razón social (como en su constancia)</label><input id="sg-razon" autocomplete="off" style="text-transform:uppercase">
+      <label for="sg-regimen">Régimen fiscal</label><select id="sg-regimen"></select>
+      <label for="sg-cp">Código postal fiscal</label><input id="sg-cp" inputmode="numeric" maxlength="5" autocomplete="off">
+      <label for="sg-uso">Uso de la factura</label><select id="sg-uso"></select>
+      <label for="sg-email">Correo del cliente</label><input id="sg-email" type="email" autocomplete="off">
+      <label class="motivo"><input type="checkbox" id="sg-seguro"> <span>Entiendo que, si la compra está en una global, esa global se cancela ante el SAT y <b>no se puede deshacer</b>.</span></label>
+      <div class="acciones"><button id="btn-sacar">Facturar al cliente</button></div>
+    </div>
   </section>
 </main>
 <script>
@@ -70,7 +84,7 @@ const API = /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(apiP
 // Misma sesión que la app (mismo sitio). Con otro servidor (?api=) se guarda aparte.
 const LLAVE_SESION = API === API_PROD ? "tv_sesion" : "tv_sesion_facturas_prueba";
 const $ = id => document.getElementById(id);
-let SES = null, MOTIVOS = {}, FACTS = [];
+let SES = null, MOTIVOS = {}, FACTS = [], CATALOGOS_LISTOS = false;
 
 function mensaje(t, tipo){ const m=$("msg"); if(!t){ m.className="msg oculto"; return; } m.textContent=t; m.className="msg "+(tipo||"error"); window.scrollTo({top:0,behavior:"smooth"}); }
 function pesos(n){ return "$"+Number(n||0).toLocaleString("es-MX",{minimumFractionDigits:2,maximumFractionDigits:2}); }
@@ -151,6 +165,7 @@ async function buscar(){
     if(!res.ok){ if(SES) mensaje(res.error||"No se pudo consultar."); return; }
     MOTIVOS = res.motivos||{}; FACTS = res.facturas||[];
     pintar();
+    llenarCatalogos(res.regimenes||{}, res.usos||{});
     if(res.prueba) mensaje("Llave de PRUEBA de Facturapi: nada de esto llega al SAT.", "aviso");
   }catch(e){ mensaje("Sin conexión con el sistema."); }
   finally{ b.disabled=false; b.textContent="Buscar"; }
@@ -185,6 +200,34 @@ async function cancelar(i, boton){
   finally{ boton.disabled=false; boton.textContent="Cancelar ante el SAT"; }
 }
 
+function llenarCatalogos(regimenes, usos){
+  if(CATALOGOS_LISTOS || !Object.keys(regimenes).length) return;
+  const opciones = (m) => '<option value="">Elige…</option>' + Object.keys(m).map(k => `<option value="${esc(k)}">${esc(k)} · ${esc(m[k])}</option>`).join("");
+  $("sg-regimen").innerHTML = opciones(regimenes);
+  $("sg-uso").innerHTML = opciones(usos);
+  CATALOGOS_LISTOS = true;
+}
+
+async function sacarDeGlobal(){
+  if(!$("sg-seguro").checked){ mensaje("Marca la casilla de que entiendes que la global se cancela y no se puede deshacer."); return; }
+  const b=$("btn-sacar"); mensaje(""); b.disabled=true; b.textContent="Facturando…";
+  try{
+    const res = await api("facturaSacarDeGlobal", {folio:$("sg-folio").value.trim(), cliente:{
+      rfc:$("sg-rfc").value, razonSocial:$("sg-razon").value, regimen:$("sg-regimen").value,
+      cp:$("sg-cp").value.trim(), uso:$("sg-uso").value, email:$("sg-email").value }});
+    if(!res.ok){ mensaje(res.error||"No se pudo facturar."); return; }
+    let t = "Factura del cliente timbrada (UUID " + res.uuid + ")" + (res.enviado ? ", enviada a " + res.email + "." : ". No se pudo mandar el correo: descárgala y mándasela.");
+    if(res.globalCancelada) t += " La global anterior quedó cancelada con motivo 04" + (res.globalNueva ? " y se emitió la nueva (" + res.globalNueva.tickets + " tickets)." : ".");
+    if(res.errorGlobal) t += " ATENCIÓN: " + res.errorGlobal;
+    if(res.prueba) t += " (prueba: no llegó al SAT)";
+    ["sg-folio","sg-rfc","sg-razon","sg-cp","sg-email"].forEach(id => $(id).value=""); $("sg-seguro").checked=false;
+    $("q").value = ""; await buscar();
+    mensaje(t, res.errorGlobal ? "aviso" : "ok");
+  }catch(e){ mensaje("Sin conexión con el sistema. Antes de intentar otra vez, busca el ticket: puede que sí se haya facturado."); }
+  finally{ b.disabled=false; b.textContent="Facturar al cliente"; }
+}
+
+$("btn-sacar").addEventListener("click", sacarDeGlobal);
 $("lista").addEventListener("click", ev => {
   const b = ev.target.closest("button[data-acc]"); if(!b) return;
   const i = Number(b.dataset.i), acc = b.dataset.acc;

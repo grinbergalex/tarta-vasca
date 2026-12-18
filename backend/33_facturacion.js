@@ -9,16 +9,21 @@
 //  - El cliente abre la página, ve su compra (forma de pago, productos, total), pone sus
 //    datos fiscales y el sistema timbra la factura en Facturapi y se la manda por correo.
 //  - Al cierre de cada mes, lo que nadie facturó va a facturas globales a público en
-//    general (una por forma de pago), dentro de las 72 h que pide Braun.
+//    general (una por forma de pago), fechadas el último día del mes.
 //
-// Reglas fiscales (Braun Huerin, 13-nov-2026):
+// Reglas fiscales (Braun Huerin, 13-nov y 17-dic-2026):
 //  - Tartas: IVA 0%, clave SAT 50182000 "Tartas y empanadas y pastas" (alterna 50192301).
 //  - Envío a domicilio: IVA 16%, clave SAT 90101802 "Servicios de comidas a domicilio".
-//  - IEPS 8%: Braun dice que aplica; Alex decidió facturar SIN IEPS por ahora. Se enciende
-//    poniendo fact_ieps_tasa = 0.08 en la hoja Configuración (sin tocar código).
+//  - Sin retenciones de IVA ni ISR (ni en tartas ni en envío), sea cual sea el cliente.
+//  - IEPS: Alex decidió (17-dic-2026) NO cobrar IEPS. fact_ieps_tasa se queda en 0.
 //  - Tarjeta: 04 crédito, 28 débito (columna tipo_tarjeta de Ventas; vacío = crédito).
-//  - Plazo del cliente (Alex, 9-dic-2026): hasta el fin del mes de su compra; las del último día
-//    del mes, hasta el día 2 del mes siguiente. La global sale desde el día 3 (Braun: máximo 72 h).
+//  - Rappi, Uber Eats y Shopify: van en la global con forma de pago 31 "Intermediario de pagos".
+//  - Plazo del cliente (Alex, 9-dic-2026; Braun lo aprobó el 17-dic): hasta el fin del mes de su
+//    compra; las del último día del mes, hasta el día 2 del mes siguiente. La global sale desde el
+//    día 3, con el nodo de información global (mes y año) y fecha del último día del mes.
+//  - Cliente que pide factura de una compra que ya entró en la global (Braun, 17-dic-2026): se
+//    cancela la global con motivo 04, se emite otra global sin esa compra y se hace la nominativa
+//    (facturaSacarDeGlobal, desde facturas.html).
 //
 // Configuración (hoja "Configuración", Parámetro/Valor) — todo tiene valor por defecto:
 //   fact_activo            "si" para imprimir clave y QR en los recibos y abrir la página. Default "no".
@@ -28,7 +33,7 @@
 //   fact_portal_url        URL de la página de autofactura.
 //   fact_clave_producto    50182000      fact_unidad_producto  H87 (pieza)
 //   fact_clave_envio       90101802      fact_unidad_envio     E48 (unidad de servicio)
-//   fact_ieps_tasa         0  (0 = sin IEPS; 0.08 = IEPS 8%)
+//   fact_ieps_tasa         0  (sin IEPS por decisión de Alex, 17-dic-2026; 0.08 = IEPS 8%)
 //   fact_cp_expedicion     05129
 //   fact_desde             aaaa-mm-dd desde la que factura la S.A. (vacío = sin corte)
 //   fact_global_auto       "si" para que la global del mes anterior salga sola desde el día 3 (activador diario).
@@ -256,7 +261,7 @@ function _factEsVenta(t) {
 }
 
 // Forma de pago SAT. En pago dividido manda el método con más monto (Alex, 9-dic-2026).
-// Plataformas (Rappi, Uber Eats, Shopify) cobran por nosotros: 31 "Intermediario pagos" (confirmar con Braun).
+// Plataformas (Rappi, Uber Eats, Shopify) cobran por nosotros: 31 "Intermediario pagos" (Braun lo confirmó el 17-dic-2026).
 function _factFormaPago(t) {
   if (_factEsPlataforma(t) || _factEsShopify(t)) return "31";
   let metodo = t.metodo;
@@ -338,7 +343,8 @@ function facturaConsultar(body) {
   const res = { ok: true, ticket: _factResumenTicket(a.t), regimenes: FACT_REGIMENES, usos: FACT_USOS, prueba: _factEsPrueba() };
   if (a.t.factura) {
     const p = a.t.factura.split("|");
-    if (p[0] === "G") { res.ok = false; res.error = "Esta compra ya entró en la factura global del mes."; return res; }
+    if (p[0] === "G") { res.ok = false; res.error = "Esta compra ya entró en la factura global del mes. Escríbenos y te la facturamos."; return res; }
+    if (p[0] === "P") { res.ok = false; res.error = "Tu factura está en proceso. Escríbenos y te ayudamos."; return res; }
     res.yaFacturado = true; res.uuid = p[2] || "";
     return res;
   }
@@ -379,37 +385,42 @@ function facturaEmitir(body) {
     if (t.factura) return { ok: false, error: "Esta compra ya está facturada." };
     const hoy = Utilities.formatDate(new Date(), TZ_MX, "yyyy-MM-dd");
     if (hoy > _factLimite(t.fecha)) return { ok: false, error: "El plazo para facturar esta compra ya venció." };
-    const forma = _factFormaPago(t);
-    if (!forma) return { ok: false, error: "A esta compra le falta la forma de pago. Escríbenos y te ayudamos." };
-
-    const items = t.lineas.map(function (l) {
-      return { quantity: l.cant, product: { description: (l.sabor + " " + l.tamano).trim(), product_key: cfg.claveProducto,
-               unit_key: cfg.unidadProducto, price: _factRedondear(l.cant ? l.sub / l.cant : l.precio), tax_included: true,
-               taxes: _factImpuestosProducto(cfg) } };
-    }).filter(function (it) { return it.quantity > 0 && it.product.price > 0; });
-    if (t.envio > 0) items.push({ quantity: 1, product: { description: "Envío a domicilio", product_key: cfg.claveEnvio,
-      unit_key: cfg.unidadEnvio, price: _factRedondear(t.envio), tax_included: true, taxes: [{ type: "IVA", rate: 0.16 }] } });
-
-    const inv = _fapi("post", "/invoices", {
-      customer: { legal_name: cli.razon, tax_id: cli.rfc, tax_system: cli.regimen, email: cli.email, address: { zip: cli.cp } },
-      items: items, use: cli.uso, payment_form: forma, payment_method: "PUE", series: "T",
-      external_id: t.idVenta
-    });
-    // Ya está timbrada: de aquí en adelante nada debe convertir el resultado en error para el cliente.
-    try { _factMarcarVentas(ss, [t.idVenta], "I|" + inv.id + "|" + (inv.uuid || "")); }
-    catch (e) { try { registrarAuditoria("autofactura", "", "FACTURA_SIN_MARCAR", t.idVenta + " " + inv.id + ": " + e.message); } catch (e2) {} }
-    try {
-      _factRegistrar(ss, ["Individual", t.idVenta, inv.id, inv.uuid || "", (inv.series || "") + (inv.folio_number || ""), cli.rfc, cli.razon,
-                          cli.email, inv.total || t.total, forma, _factMes(t.fecha), inv.status || "valid", "autofactura", _factEsPrueba() ? "PRUEBA" : ""]);
-    } catch (e) { Logger.log("Registro factura: " + e); }
-    let enviado = true;
-    try { _fapi("post", "/invoices/" + inv.id + "/email", { email: cli.email }); } catch (e) { enviado = false; Logger.log("Correo factura: " + e); }
-    return { ok: true, uuid: inv.uuid || "", total: inv.total || t.total, enviado: enviado, email: cli.email, prueba: _factEsPrueba() };
+    if (!_factFormaPago(t)) return { ok: false, error: "A esta compra le falta la forma de pago. Escríbenos y te ayudamos." };
+    return _factTimbrarIndividual(ss, cfg, t, cli, "autofactura");
   } catch (e) {
     return { ok: false, error: "No se pudo timbrar la factura: " + (e && e.message ? e.message : e) };
   } finally {
     try { lock.releaseLock(); } catch (_) {}
   }
+}
+
+// Timbra la factura nominativa de un ticket, la marca en Ventas, la registra y la manda por correo.
+// Quien llama ya validó el ticket y tiene el candado del script.
+function _factTimbrarIndividual(ss, cfg, t, cli, usuario) {
+  const forma = _factFormaPago(t);
+  const items = t.lineas.map(function (l) {
+    return { quantity: l.cant, product: { description: (l.sabor + " " + l.tamano).trim(), product_key: cfg.claveProducto,
+             unit_key: cfg.unidadProducto, price: _factRedondear(l.cant ? l.sub / l.cant : l.precio), tax_included: true,
+             taxes: _factImpuestosProducto(cfg) } };
+  }).filter(function (it) { return it.quantity > 0 && it.product.price > 0; });
+  if (t.envio > 0) items.push({ quantity: 1, product: { description: "Envío a domicilio", product_key: cfg.claveEnvio,
+    unit_key: cfg.unidadEnvio, price: _factRedondear(t.envio), tax_included: true, taxes: [{ type: "IVA", rate: 0.16 }] } });
+
+  const inv = _fapi("post", "/invoices", {
+    customer: { legal_name: cli.razon, tax_id: cli.rfc, tax_system: cli.regimen, email: cli.email, address: { zip: cli.cp } },
+    items: items, use: cli.uso, payment_form: forma, payment_method: "PUE", series: "T",
+    external_id: t.idVenta
+  });
+  // Ya está timbrada: de aquí en adelante nada debe convertir el resultado en error.
+  try { _factMarcarVentas(ss, [t.idVenta], "I|" + inv.id + "|" + (inv.uuid || "")); }
+  catch (e) { try { registrarAuditoria(usuario, "", "FACTURA_SIN_MARCAR", t.idVenta + " " + inv.id + ": " + e.message); } catch (e2) {} }
+  try {
+    _factRegistrar(ss, ["Individual", t.idVenta, inv.id, inv.uuid || "", (inv.series || "") + (inv.folio_number || ""), cli.rfc, cli.razon,
+                        cli.email, inv.total || t.total, forma, _factMes(t.fecha), inv.status || "valid", usuario, _factEsPrueba() ? "PRUEBA" : ""]);
+  } catch (e) { Logger.log("Registro factura: " + e); }
+  let enviado = true;
+  try { _fapi("post", "/invoices/" + inv.id + "/email", { email: cli.email }); } catch (e) { enviado = false; Logger.log("Correo factura: " + e); }
+  return { ok: true, uuid: inv.uuid || "", total: inv.total || t.total, enviado: enviado, email: cli.email, prueba: _factEsPrueba() };
 }
 
 function facturaDescargar(body) {
@@ -512,51 +523,81 @@ function facturaGlobalVistaPrevia(periodo) {
   return out;
 }
 
+const FACT_GLOBAL_MAX_TICKETS = 500;     // tickets por factura global
+const FACT_FECHA_ATRAS_MAX_H = 71;        // el SAT acepta fechas de hasta 72 h atrás; 1 h de margen
+const FACT_UTC_OFFSET_MX_H = 6;           // CDMX es UTC-6 todo el año (sin horario de verano desde 2022)
+
+// Fecha del comprobante global (Braun, 17-dic-2026): el último día del mes, 23:59:59 de CDMX.
+// Si ya pasaron más de 72 h del cierre, el SAT no acepta esa fecha: devuelve "" y la global sale con la de hoy.
+function _factFechaGlobal(periodo) {
+  const p = periodo.split("-");
+  const cierre = new Date(Date.UTC(Number(p[0]), Number(p[1]), 1, FACT_UTC_OFFSET_MX_H, 0, 0) - 1000);   // día 1 del mes siguiente 00:00 CDMX, menos 1 s
+  if (Date.now() - cierre.getTime() > FACT_FECHA_ATRAS_MAX_H * 3600 * 1000) return "";
+  return cierre.toISOString();
+}
+
+// Timbra UNA factura global con esos tickets (todos de la misma forma de pago), los marca en Ventas y la registra.
+// yaConCandado: quien llama ya tiene el candado del script (no se vuelve a pedir).
+function _factEmitirGlobal(ss, cfg, periodo, forma, lote, usuario, nota, yaConCandado) {
+  const p = periodo.split("-");
+  const items = [];
+  lote.forEach(function (t) {
+    if (t.totalProductos > 0) items.push({ quantity: 1, product: { description: "Venta", product_key: "01010101", unit_key: "ACT",
+      price: _factRedondear(t.totalProductos), tax_included: true, taxes: _factImpuestosProducto(cfg), sku: t.idVenta } });
+    if (t.envio > 0) items.push({ quantity: 1, product: { description: "Venta", product_key: "01010101", unit_key: "ACT",
+      price: _factRedondear(t.envio), tax_included: true, taxes: [{ type: "IVA", rate: 0.16 }], sku: t.idVenta } });
+  });
+  const fecha = _factFechaGlobal(periodo);
+  const datos = {
+    customer: { legal_name: "PUBLICO EN GENERAL", tax_id: "XAXX010101000", tax_system: "616", address: { zip: cfg.cp } },
+    global: { periodicity: "month", months: p[1], year: Number(p[0]) },
+    items: items, use: "S01", payment_form: forma, payment_method: "PUE", series: "G"
+  };
+  if (fecha) datos.date = fecha;
+  const inv = _fapi("post", "/invoices", datos);
+  const marcar = function () { _factMarcarVentas(ss, lote.map(function (t) { return t.idVenta; }), "G|" + inv.id + "|" + (inv.uuid || "")); };
+  if (yaConCandado) marcar();
+  else {
+    const lock = LockService.getScriptLock();
+    lock.waitLock(30000);
+    try { marcar(); } finally { lock.releaseLock(); }
+  }
+  const total = _factRedondear(lote.reduce(function (s, t) { return s + t.total; }, 0));
+  const notas = [_factEsPrueba() ? "PRUEBA" : "", nota || "", fecha ? "" : "Fechada hoy: pasaron más de 72 h del cierre"].filter(String).join(" · ");
+  _factRegistrar(ss, ["Global", lote.length + " tickets", inv.id, inv.uuid || "", (inv.series || "") + (inv.folio_number || ""),
+                      "XAXX010101000", "PUBLICO EN GENERAL", "", inv.total || total, forma, periodo, inv.status || "valid", usuario, notas]);
+  return { formaPago: forma, tickets: lote.length, total: inv.total || total, uuid: inv.uuid || "", id: inv.id, fechaUltimoDia: !!fecha };
+}
+
 // Timbra las globales del periodo ("yyyy-MM"). Solo después del día 3 del mes siguiente,
 // para no dejar fuera a un cliente que todavía está en plazo.
 function facturaGlobalEmitir(periodo, forzar) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const cfg = _factCfg(ss);
   periodo = periodo || _factPeriodoAnterior();
-  const p = periodo.split("-");
   const hoy = Utilities.formatDate(new Date(), TZ_MX, "yyyy-MM-dd");
   if (!forzar && hoy <= _factLimitePeriodo(periodo)) {
     throw new Error("Todavía corre el plazo de los clientes para facturar " + periodo + ". La global se emite a partir del día 3.");
   }
   const j = _factGlobalJuntar(ss, periodo);
   const emitidas = [], errores = [];
+  let fueraDe72h = false;
   Object.keys(j.grupos).forEach(function (forma) {
     const tickets = j.grupos[forma];
-    for (let k = 0; k < tickets.length; k += 500) {       // máximo 500 tickets por factura
-      const lote = tickets.slice(k, k + 500);
-      const items = [];
-      lote.forEach(function (t) {
-        if (t.totalProductos > 0) items.push({ quantity: 1, product: { description: "Venta", product_key: "01010101", unit_key: "ACT",
-          price: _factRedondear(t.totalProductos), tax_included: true, taxes: _factImpuestosProducto(cfg), sku: t.idVenta } });
-        if (t.envio > 0) items.push({ quantity: 1, product: { description: "Venta", product_key: "01010101", unit_key: "ACT",
-          price: _factRedondear(t.envio), tax_included: true, taxes: [{ type: "IVA", rate: 0.16 }], sku: t.idVenta } });
-      });
+    for (let k = 0; k < tickets.length; k += FACT_GLOBAL_MAX_TICKETS) {
+      const lote = tickets.slice(k, k + FACT_GLOBAL_MAX_TICKETS);
       try {
-        const inv = _fapi("post", "/invoices", {
-          customer: { legal_name: "PUBLICO EN GENERAL", tax_id: "XAXX010101000", tax_system: "616", address: { zip: cfg.cp } },
-          global: { periodicity: "month", months: p[1], year: Number(p[0]) },
-          items: items, use: "S01", payment_form: forma, payment_method: "PUE", series: "G"
-        });
-        const lock = LockService.getScriptLock();
-        lock.waitLock(30000);
-        try { _factMarcarVentas(ss, lote.map(function (t) { return t.idVenta; }), "G|" + inv.id + "|" + (inv.uuid || "")); }
-        finally { lock.releaseLock(); }
-        const total = _factRedondear(lote.reduce(function (s, t) { return s + t.total; }, 0));
-        _factRegistrar(ss, ["Global", lote.length + " tickets", inv.id, inv.uuid || "", (inv.series || "") + (inv.folio_number || ""),
-                            "XAXX010101000", "PUBLICO EN GENERAL", "", inv.total || total, forma, periodo, inv.status || "valid", "sistema",
-                            (_factEsPrueba() ? "PRUEBA " : "") + (j.sinForma.length && forma === "01" ? "Incluye sin forma de pago: " + j.sinForma.join(", ") : "")]);
-        emitidas.push({ formaPago: forma, tickets: lote.length, total: inv.total || total, uuid: inv.uuid || "" });
+        const nota = j.sinForma.length && forma === "01" ? "Incluye sin forma de pago: " + j.sinForma.join(", ") : "";
+        const e = _factEmitirGlobal(ss, cfg, periodo, forma, lote, "sistema", nota);
+        if (!e.fechaUltimoDia) fueraDe72h = true;
+        emitidas.push(e);
       } catch (e) {
         errores.push({ formaPago: forma, tickets: lote.length, error: String(e && e.message || e) });
       }
     }
   });
-  const out = { ok: errores.length === 0, periodo: periodo, emitidas: emitidas, errores: errores, sinFormaDePago: j.sinForma };
+  const out = { ok: errores.length === 0, periodo: periodo, emitidas: emitidas, errores: errores, sinFormaDePago: j.sinForma,
+                aviso: fueraDe72h ? "Se emitió después de las 72 h del cierre: no se pudo fechar el último día del mes. Consultar a Braun." : "" };
   try { registrarAuditoria("sistema", "Owner", "FACTURA_GLOBAL", JSON.stringify(out)); } catch (e) {}
   Logger.log(JSON.stringify(out, null, 2));
   return out;
@@ -582,6 +623,7 @@ function facturaGlobalAutomatica() {
     const lineas = res.emitidas.map(function (e) { return "- " + e.formaPago + " " + (FACT_FORMAS_TXT[e.formaPago] || "") + ": " + e.tickets + " tickets, $" + e.total + " (UUID " + e.uuid + ")"; })
       .concat(res.errores.map(function (e) { return "- ERROR " + e.formaPago + " (" + e.tickets + " tickets): " + e.error; }));
     if (res.sinFormaDePago.length) lineas.push("", "Sin forma de pago (van como efectivo): " + res.sinFormaDePago.join(", "));
+    if (res.aviso) lineas.push("", "AVISO: " + res.aviso);
     MailApp.sendEmail(Session.getEffectiveUser().getEmail(),
       "Tarta Vasca — factura global " + periodo + (res.errores.length ? " (CON ERRORES)" : "") + (_factEsPrueba() ? " [PRUEBA]" : ""),
       "Factura global de " + periodo + ":\n\n" + lineas.join("\n") + "\n\nDetalle en la hoja Facturas.");
@@ -668,7 +710,7 @@ function facturaListar(body, sesion) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const h = _factHojaFacturas(ss);
   const n = h.getLastRow() - 1;
-  if (n < 1) return { ok: true, facturas: [], motivos: FACT_MOTIVOS, prueba: _factEsPrueba() };
+  if (n < 1) return { ok: true, facturas: [], motivos: FACT_MOTIVOS, regimenes: FACT_REGIMENES, usos: FACT_USOS, prueba: _factEsPrueba() };
   const datos = h.getRange(2, 1, n, FACT_HEADERS.length).getValues();
   const q = String(body.q || "").trim().toUpperCase();
   const out = [];
@@ -682,7 +724,7 @@ function facturaListar(body, sesion) {
     if (String(r[FC.estado]) === "cancelacion_pendiente" && revisadas < 10) { revisadas++; _factRevisarPendiente(ss, h, i + 2, r); }
     out.push(_factFilaAObjeto(r, i + 2));
   }
-  return { ok: true, facturas: out, motivos: FACT_MOTIVOS, prueba: _factEsPrueba() };
+  return { ok: true, facturas: out, motivos: FACT_MOTIVOS, regimenes: FACT_REGIMENES, usos: FACT_USOS, prueba: _factEsPrueba() };
 }
 
 function facturaCancelar(body, sesion) {
@@ -723,6 +765,92 @@ function facturaCancelar(body, sesion) {
     return { ok: false, error: "No se pudo cancelar: " + (e && e.message ? e.message : e) };
   } finally {
     try { lock.releaseLock(); } catch (_) {}
+  }
+}
+
+// Cliente que pide factura de una compra que ya entró en la global (Braun, 17-dic-2026), en este orden:
+//  1. se cancela la global con motivo 04 "Operación nominativa relacionada en una factura global";
+//  2. se emite otra global (mismo periodo y forma de pago) con los demás tickets;
+//  3. se timbra la factura nominativa del cliente.
+// Mientras tanto el ticket queda marcado "P|<global>" para que ninguna global lo vuelva a tomar. Si el
+// paso 3 falla, se reintenta con la misma acción (con la marca P| se salta directo al paso 3).
+// También sirve para facturar desde aquí una compra que nadie ha facturado (sin marca).
+function facturaSacarDeGlobal(body, sesion) {
+  requierePuedeAnular(sesion);
+  body = body || {};
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const cfg = _factCfg(ss);
+  if (!cfg.activo) return { ok: false, error: "La facturación no está encendida." };
+  const cli = _factValidarCliente(body.cliente || {});
+  if (cli.error) return { ok: false, error: cli.error };
+  const lock = LockService.getScriptLock();
+  try { lock.waitLock(30000); } catch (e) { return { ok: false, error: "El sistema está ocupado, intenta de nuevo en unos segundos." }; }
+  try {
+    const idVenta = _factNormFolio(body.folio, ss);
+    const t = idVenta ? _factLeerTicket(ss, idVenta) : null;
+    if (!t || !_factEsVenta(t)) return { ok: false, error: "No encontré esa venta." };
+    if (_factAntesDeInicio(cfg, t.fecha)) return { ok: false, error: "Esa venta es anterior a la fecha de arranque de la facturación (fact_desde)." };
+    if (!_factFormaPago(t)) return { ok: false, error: "A esa venta le falta la forma de pago." };
+    const marca = String(t.factura || "").split("|");
+    if (marca[0] === "I") return { ok: false, error: "Esa venta ya tiene factura individual." };
+    if (marca[0] !== "" && marca[0] !== "G" && marca[0] !== "P") return { ok: false, error: "Marca de factura desconocida en esa venta: " + t.factura };
+
+    let globalNueva = null, errorGlobal = "";
+    if (marca[0] === "G") {
+      const r = _factSacarDeGlobalCancelar(ss, cfg, idVenta, marca[1], sesion);
+      if (r.error) return { ok: false, error: r.error };
+      globalNueva = r.globalNueva; errorGlobal = r.errorGlobal;
+    }
+    const res = _factTimbrarIndividual(ss, cfg, t, cli, sesion.usuario);
+    res.globalCancelada = marca[0] === "G" ? marca[1] : "";
+    res.globalNueva = globalNueva;
+    res.errorGlobal = errorGlobal;
+    try { registrarAuditoria(sesion.usuario, sesion.rol, "FACTURA_SACADA_DE_GLOBAL", idVenta + " → " + res.uuid + (res.globalCancelada ? " (global " + res.globalCancelada + " cancelada 04)" : "")); } catch (e) {}
+    return res;
+  } catch (e) {
+    return { ok: false, error: "No se pudo terminar: " + (e && e.message ? e.message : e) + ". Busca la venta antes de reintentar: si ya salió de la global, el reintento solo timbra la factura del cliente." };
+  } finally {
+    try { lock.releaseLock(); } catch (_) {}
+  }
+}
+
+// Pasos 1 y 2 de facturaSacarDeGlobal. Quien llama tiene el candado del script.
+function _factSacarDeGlobalCancelar(ss, cfg, idVenta, globalId, sesion) {
+  const h = _factHojaFacturas(ss);
+  const fila = _factFilaPorId(h, globalId);
+  if (!fila) return { error: "No encontré la factura global " + globalId + " en la hoja Facturas." };
+  const r = h.getRange(fila, 1, 1, FACT_HEADERS.length).getValues()[0];
+  const periodo = String(r[FC.periodo]), forma = String(r[FC.forma]);
+
+  // Los demás tickets de esa global, para volver a timbrarlos en la global nueva
+  const V = _factHojaVentas(ss);
+  const porId = {};
+  for (let i = 1; i < V.datos.length; i++) {
+    const id = String(V.datos[i][0]);
+    if (id !== idVenta && String(V.datos[i][V.i.fact]).split("|")[1] === globalId) (porId[id] = porId[id] || []).push(i);
+  }
+  const resto = Object.keys(porId).map(function (id) { return _factArmarTicket(V, porId[id]); })
+    .filter(function (x) { return !x.anulado; });
+
+  const inv = _fapi("delete", "/invoices/" + encodeURIComponent(globalId) + "?motive=04");
+  if (inv.status !== "canceled") {
+    h.getRange(fila, FC.estado + 1).setValue(inv.cancellation_status === "pending" ? "cancelacion_pendiente" : String(inv.status || "valid"));
+    return { error: "El SAT no confirmó la cancelación de la global (estado " + (inv.cancellation_status || inv.status) + "). Revísala en esta pantalla antes de reintentar." };
+  }
+  const nota = "Cancelación 04 por " + sesion.usuario + " el " + Utilities.formatDate(new Date(), TZ_MX, "dd/MM/yyyy HH:mm") + " para facturar " + idVenta;
+  h.getRange(fila, FC.estado + 1).setValue("cancelada");
+  h.getRange(fila, FC.notas + 1).setValue((r[FC.notas] ? r[FC.notas] + " · " : "") + nota);
+  _factLiberarVentas(ss, globalId);
+  _factMarcarVentas(ss, [idVenta], "P|" + globalId);
+
+  if (!resto.length) return { globalNueva: null, errorGlobal: "" };
+  try {
+    const e = _factEmitirGlobal(ss, cfg, periodo, forma, resto, sesion.usuario, "Sustituye a " + (r[FC.serie] || globalId) + " sin " + idVenta, true);
+    return { globalNueva: e, errorGlobal: "" };
+  } catch (e) {
+    return { globalNueva: null,
+             errorGlobal: "La global nueva no se pudo timbrar (" + (e && e.message || e) + "). Sus " + resto.length +
+                          " tickets quedaron libres: hay que correr facturaGlobalEmitir(\"" + periodo + "\", true) desde el editor." };
   }
 }
 

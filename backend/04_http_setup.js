@@ -224,6 +224,7 @@ case "repartoDelRuta":       return repartoDelRuta(body, sesion);
 case "repartoLiberar":       return repartoLiberar(body, sesion);                  // Liberar tarta apartada (ruta)
 case "facturaListar":         return facturaListar(body, sesion);                   // v8.2 — página facturas.html (permiso de anular)
 case "facturaCancelar":       return facturaCancelar(body, sesion);
+case "facturaSacarDeGlobal":   return facturaSacarDeGlobal(body, sesion);            // cliente pide factura de una compra que ya está en la global (cancela 04)
 case "facturaDescargarAdmin": return facturaDescargarAdmin(body, sesion);
 case "facturaGlobal":        return facturaGlobalAccion(body, sesion);             // v8.2 — vista previa / emisión de la global (solo Owner)
 default: return { ok: false, error: "Acción desconocida: " + accion };
